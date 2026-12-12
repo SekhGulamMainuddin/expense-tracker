@@ -9,6 +9,7 @@ import 'package:expense_tracker/core/database/tables/key_value_store_table.dart'
 import 'package:expense_tracker/core/database/tables/custom_icons_table.dart';
 import 'package:expense_tracker/core/database/tables/sync_changes_table.dart';
 import 'package:expense_tracker/core/database/tables/sheet_sync_tables.dart';
+import 'package:expense_tracker/core/database/tables/interest_quarters_table.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
@@ -29,6 +30,7 @@ part 'app_database.g.dart';
     SheetLinks,
     CategoryRules,
     SheetConflicts,
+    InterestQuarters,
   ],
   daos: [ExpenseDao, KeyValueStoreDao, CustomIconDao],
 )
@@ -45,7 +47,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase.fromFile(File file) : super(NativeDatabase(file, setup: _setup));
 
   @override
-  int get schemaVersion => 6;
+  int get schemaVersion => 7;
 
   /// Tables whose rows are copied into incremental backups, mapped to their
   /// primary-key column. `sync_changes` itself is deliberately absent.
@@ -56,6 +58,7 @@ class AppDatabase extends _$AppDatabase {
     'key_value_store': 'key',
     'sheet_links': 'expense_id',
     'category_rules': 'pattern',
+    'interest_quarters': 'key',
   };
 
   /// Primary keys stored as integers, which must be bound as integers.
@@ -154,7 +157,7 @@ class AppDatabase extends _$AppDatabase {
           // Rows that existed before tracking began are covered by the full
           // snapshot the first backup on this schema always takes.
           await m.createTable(syncChanges);
-          // Triggers are created once every table exists (version 6 step).
+          // Triggers are created once every table exists, after all steps.
         }
         if (from < 6) {
           await m.createTable(sheetChanges);
@@ -168,8 +171,12 @@ class AppDatabase extends _$AppDatabase {
               await customStatement('DROP TRIGGER IF EXISTS trg_sync_${table}_$op');
             }
           }
-          await _createSyncTriggers();
         }
+        if (from < 7) {
+          await m.createTable(interestQuarters);
+        }
+        // Once every table exists: creates whichever triggers are missing.
+        await _createSyncTriggers();
       },
     );
   }

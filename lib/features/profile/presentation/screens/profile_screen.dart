@@ -6,6 +6,7 @@ import 'package:expense_tracker/features/backup/presentation/cubit/backup_cubit.
 import 'package:expense_tracker/features/backup/presentation/widgets/backup_card.dart';
 import 'package:expense_tracker/features/sheet_sync/presentation/cubit/sheet_sync_cubit.dart';
 import 'package:expense_tracker/features/sheet_sync/presentation/widgets/sheet_sync_card.dart';
+import 'package:expense_tracker/features/interest/presentation/widgets/interest_entry_card.dart';
 import 'package:expense_tracker/core/utils/ui_extensions.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
@@ -108,6 +109,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       );
                     },
                   ),
+                  SizedBox(height: 24.h),
+                  const InterestEntryCard(),
                   SizedBox(height: 40.h),
                   if(kDebugMode) ...[
                     _seedDataButton(context),

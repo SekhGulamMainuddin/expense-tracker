@@ -46,6 +46,9 @@ dependencies:
   flex_color_picker: ^3.8.0
   workmanager: ^0.10.10
   google_sign_in_platform_interface: ^3.1.0
+  flutter_local_notifications: ^20.1.0
+  timezone: ^0.10.1
+  flutter_timezone: ^5.1.1
 
 dev_dependencies:
   flutter_test:

@@ -39,6 +39,11 @@ import 'package:expense_tracker/features/sheet_sync/data/datasources/sheets_gate
 import 'package:expense_tracker/features/sheet_sync/data/repositories/sheet_sync_repository_impl.dart';
 import 'package:expense_tracker/features/sheet_sync/domain/repositories/sheet_sync_repository.dart';
 import 'package:expense_tracker/features/sheet_sync/presentation/sheet_sync_coordinator.dart';
+import 'package:expense_tracker/features/interest/data/datasources/interest_local_data_source.dart';
+import 'package:expense_tracker/features/interest/data/datasources/interest_notifier.dart';
+import 'package:expense_tracker/features/interest/data/repositories/interest_repository_impl.dart';
+import 'package:expense_tracker/features/interest/domain/repositories/interest_repository.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:expense_tracker/features/profile/data/datasources/drive_remote_data_source.dart';
 import 'package:expense_tracker/core/database/app_database.dart';
 import 'package:expense_tracker/core/exchange/data/datasources/exchange_rate_local_data_source.dart';
@@ -130,6 +135,18 @@ Future<void> setupServiceLocator() async {
   getIt.registerLazySingleton<SheetSyncCoordinator>(
     () => SheetSyncCoordinator(getIt()),
     dispose: (coordinator) => coordinator.stop(),
+  );
+
+  getIt.registerLazySingleton<FlutterLocalNotificationsPlugin>(() => FlutterLocalNotificationsPlugin());
+
+  getIt.registerLazySingleton<InterestLocalDataSource>(
+    () => InterestLocalDataSource(getIt<AppDatabase>()),
+  );
+
+  getIt.registerLazySingleton<InterestNotifier>(() => LocalInterestNotifier(getIt()));
+
+  getIt.registerLazySingleton<InterestRepository>(
+    () => InterestRepositoryImpl(local: getIt(), notifier: getIt(), sheetLocal: getIt(), gateway: getIt()),
   );
 
   getIt.registerLazySingleton<DeleteAccountLocalDataSource>(

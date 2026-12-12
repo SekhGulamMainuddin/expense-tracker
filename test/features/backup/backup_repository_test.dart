@@ -469,7 +469,7 @@ void main() {
     await phone.seedCategory();
     await phone.addExpense(10, title: 'Before upgrade');
     // Turn it back into what a v4 install has on disk.
-    for (final table in const ['sync_changes', 'sheet_changes', 'sheet_links', 'category_rules', 'sheet_conflicts']) {
+    for (final table in const ['sync_changes', 'sheet_changes', 'sheet_links', 'category_rules', 'sheet_conflicts', 'interest_quarters']) {
       await v5.customStatement('DROP TABLE $table');
     }
     for (final trigger in await v5.customSelect(

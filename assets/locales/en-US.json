@@ -210,5 +210,21 @@
     "unlink": "Unlink sheet",
     "unlink_title": "Unlink this sheet?",
     "unlink_body": "The app stops updating the sheet. Nothing is deleted from either. You can link it again later."
+  },
+  "interest": {
+    "title": "Bank interest",
+    "entry_subtitle": "Quarterly interest to remove from your account",
+    "intro": "Banks credit savings interest on the last day of each quarter. You'll get a reminder at 10:00 that day, and every day after, until you record that it's removed, or tap Bank delayed to pause for a week.",
+    "status_upcoming": "Credited on {date}. You'll be reminded that day.",
+    "status_due": "Credited on {date}. Reminding you daily until it's settled.",
+    "status_delayed": "Bank delayed ({count}×). Reminders resume on {date}.",
+    "settled": "Settled",
+    "bank_delayed": "Bank delayed",
+    "settle_title": "Interest removed for {quarter}",
+    "amount_hint": "Amount",
+    "settled_notice": "{quarter} settled. Reminders stopped.",
+    "delayed_notice": "Reminders paused for a week.",
+    "history": "Settled",
+    "total": "Total {amount}"
   }
 }

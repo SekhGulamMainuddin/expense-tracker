@@ -5,66 +5,15 @@ import 'package:expense_tracker/core/domain/entities/currency.dart';
 import 'package:expense_tracker/features/backup/data/datasources/backup_local_data_source.dart';
 import 'package:expense_tracker/features/backup/data/models/backup_manifest.dart';
 import 'package:expense_tracker/features/sheet_sync/data/datasources/sheet_sync_local_data_source.dart';
-import 'package:expense_tracker/features/sheet_sync/data/datasources/sheets_gateway.dart';
 import 'package:expense_tracker/features/sheet_sync/data/repositories/sheet_sync_repository_impl.dart';
 import 'package:expense_tracker/features/sheet_sync/data/sheet/grid_tab.dart';
 import 'package:expense_tracker/features/sheet_sync/domain/entities/sheet_sync_entities.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'fake_sheets.dart';
 import 'sheet_fixture.dart';
 
 const sheetUrl = 'https://docs.google.com/spreadsheets/d/1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789/edit#gid=0';
-
-/// Google Sheets in memory. Batches are atomic, as in the real API.
-class FakeSheets implements SheetsGateway {
-  FakeSheets(List<GridTab> tabs) : book = GridWorkbook(tabs);
-
-  final GridWorkbook book;
-  int tabReads = 0;
-  int batches = 0;
-  bool failNextApply = false;
-
-  GridTab tab(String title) => book.byTitle(title)!;
-
-  @override
-  Future<SpreadsheetInfo> getInfo(String spreadsheetId) async => SpreadsheetInfo(title: 'Expenditure', tabs: [
-        for (final t in book.tabs.values)
-          SheetTabInfo(sheetId: t.sheetId, title: t.title, index: t.index, rowCount: t.rows.length),
-        const SheetTabInfo(sheetId: 900, title: 'Credit Interest Payment', index: 9, rowCount: 11),
-      ]);
-
-  @override
-  Future<GridTab> readTab(String spreadsheetId, SheetTabInfo info) async {
-    tabReads++;
-    return book.tabs[info.sheetId]!.copy();
-  }
-
-  @override
-  Future<Map<int, String>> readMonthColors(String spreadsheetId) async => monthColors;
-
-  @override
-  Future<void> apply(String spreadsheetId, List<SheetEdit> edits) async {
-    if (failNextApply) {
-      failNextApply = false;
-      throw Exception('network dropped');
-    }
-    // All or nothing: apply to copies, then swap in.
-    final trial = GridWorkbook([for (final t in book.tabs.values) t.copy()]);
-    trial.apply(edits);
-    book.tabs
-      ..clear()
-      ..addAll(trial.tabs);
-    batches++;
-  }
-
-  @override
-  Future<int?> findTaggedSheetId(String spreadsheetId, String expenseId) async {
-    for (final t in book.tabs.values) {
-      if (t.rowTags.containsValue(expenseId)) return t.sheetId;
-    }
-    return null;
-  }
-}
 
 void main() {
   late AppDatabase db;

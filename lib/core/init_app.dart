@@ -13,6 +13,13 @@ import 'package:expense_tracker/features/auth/domain/auth_repository.dart';
 import 'package:expense_tracker/features/backup/background/backup_worker.dart';
 import 'package:expense_tracker/features/backup/domain/repositories/backup_repository.dart';
 import 'package:expense_tracker/features/sheet_sync/presentation/sheet_sync_coordinator.dart';
+import 'package:expense_tracker/features/interest/data/datasources/interest_notifier.dart';
+import 'package:expense_tracker/features/interest/domain/entities/interest_quarter.dart';
+import 'package:expense_tracker/features/interest/domain/repositories/interest_repository.dart';
+import 'package:expense_tracker/features/interest/presentation/interest_notifications.dart';
+import 'package:expense_tracker/features/interest/presentation/screens/interest_screen.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
 Future<void> initApp() async {
   await EasyLocalization.ensureInitialized();
@@ -41,6 +48,33 @@ Future<void> initApp() async {
   getIt<SheetSyncCoordinator>()
     ..start()
     ..onAppResumed();
+
+  await _startInterestReminders();
+}
+
+/// Interest reminders: route taps on them, then track quarters and
+/// (re)schedule. Opening the app is one of the two times this runs; the
+/// background job is the other.
+Future<void> _startInterestReminders() async {
+  await LocalInterestNotifier.ensureTimeZone();
+  void open(Quarter quarter) => AppRouter.router.push(
+        Uri(path: InterestScreen.routeName, queryParameters: {'quarter': quarter.key}).toString(),
+      );
+  final launchedFor = await InterestNotifications.initialize(
+    getIt<FlutterLocalNotificationsPlugin>(),
+    onOpen: open,
+    onDelayed: (quarter) async {
+      await getIt<InterestRepository>().delay(quarter);
+    },
+  );
+  if (launchedFor != null) {
+    WidgetsBinding.instance.addPostFrameCallback((_) => open(launchedFor));
+  }
+  final interest = getIt<InterestRepository>();
+  unawaited(() async {
+    await interest.refresh();
+    await interest.requestPermissionOnce();
+  }());
 }
 
 /// Schedules the background job for a signed-in user (also covers installs

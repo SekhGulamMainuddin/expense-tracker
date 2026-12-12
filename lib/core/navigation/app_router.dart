@@ -7,6 +7,8 @@ import 'package:expense_tracker/features/profile/presentation/screens/profile_sc
 import 'package:expense_tracker/features/settings/presentation/screens/category_editor_screen.dart';
 import 'package:expense_tracker/features/settings/presentation/screens/settings_screen.dart';
 import 'package:expense_tracker/features/sheet_sync/presentation/screens/sheet_import_screen.dart';
+import 'package:expense_tracker/features/interest/domain/entities/interest_quarter.dart';
+import 'package:expense_tracker/features/interest/presentation/screens/interest_screen.dart';
 import 'package:expense_tracker/features/transactions/presentation/screens/transaction_list_screen.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
@@ -81,6 +83,13 @@ final class AppRouter {
           path: ProfileScreen.routeName,
           name: ProfileScreen.routeName,
           builder: (context, state) => const ProfileScreen(),
+        ),
+        GoRoute(
+          parentNavigatorKey: parentNavigatorKey,
+          path: InterestScreen.routeName,
+          name: InterestScreen.routeName,
+          builder: (context, state) =>
+              InterestScreen(highlight: Quarter.parseKey(state.uri.queryParameters['quarter'])),
         ),
         GoRoute(
           parentNavigatorKey: parentNavigatorKey,

@@ -5,6 +5,11 @@ import 'package:expense_tracker/features/profile/data/datasources/drive_remote_d
 import 'package:expense_tracker/features/sheet_sync/data/datasources/sheet_sync_local_data_source.dart';
 import 'package:expense_tracker/features/sheet_sync/data/datasources/sheets_gateway.dart';
 import 'package:expense_tracker/features/sheet_sync/data/repositories/sheet_sync_repository_impl.dart';
+import 'package:expense_tracker/features/interest/data/datasources/interest_local_data_source.dart';
+import 'package:expense_tracker/features/interest/data/datasources/interest_notifier.dart';
+import 'package:expense_tracker/features/interest/data/repositories/interest_repository_impl.dart';
+import 'package:expense_tracker/features/interest/presentation/interest_notifications.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:workmanager/workmanager.dart';
 
@@ -26,6 +31,9 @@ void backupCallbackDispatcher() {
     try {
       final local = BackupLocalDataSource(db);
       final email = await local.getAccountEmail();
+      // Interest reminders need no account: track a new quarter and keep
+      // the daily reminders scheduled even if the app is never opened.
+      await _refreshInterest(db, email);
       if (email == null) return true; // Signed out since scheduling.
 
       // Changes the app could not send to the linked sheet (offline, app
@@ -73,4 +81,21 @@ Future<bool> _syncSheet(AppDatabase db, String email) async {
     gateway: GoogleSheetsGateway(GoogleSheetsGateway.createDio(token.get)),
   );
   return (await repository.sync()).isSuccess;
+}
+
+Future<void> _refreshInterest(AppDatabase db, String? email) async {
+  try {
+    await LocalInterestNotifier.ensureTimeZone();
+    final plugin = FlutterLocalNotificationsPlugin();
+    await plugin.initialize(settings: InterestNotifications.settings);
+    final sheetsToken = email == null ? null : BackgroundGoogleToken(email, AuthRepositoryImpl.sheetsScope);
+    await InterestRepositoryImpl(
+      local: InterestLocalDataSource(db),
+      notifier: LocalInterestNotifier(plugin),
+      sheetLocal: SheetSyncLocalDataSource(db),
+      gateway: GoogleSheetsGateway(GoogleSheetsGateway.createDio(() async => sheetsToken?.get())),
+    ).refresh();
+  } catch (_) {
+    // Reminders are retried on the next run or app open.
+  }
 }

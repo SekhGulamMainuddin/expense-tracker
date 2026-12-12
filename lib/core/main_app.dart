@@ -12,6 +12,7 @@ import 'package:expense_tracker/core/di/service_locator.dart';
 
 import 'package:expense_tracker/features/backup/domain/repositories/backup_repository.dart';
 import 'package:expense_tracker/features/sheet_sync/presentation/sheet_sync_coordinator.dart';
+import 'package:expense_tracker/features/interest/domain/repositories/interest_repository.dart';
 
 class MainApp extends StatefulWidget {
   const MainApp({super.key});
@@ -38,6 +39,8 @@ class _MainAppState extends State<MainApp> with WidgetsBindingObserver {
     if (state == AppLifecycleState.resumed && getIt.isRegistered<SheetSyncCoordinator>()) {
       // Pick up edits made in the sheet while the app was away.
       getIt<SheetSyncCoordinator>().onAppResumed();
+      // A new quarter may have started; settlements typed in the sheet.
+      getIt<InterestRepository>().refresh();
     }
     if (state == AppLifecycleState.paused || state == AppLifecycleState.detached) {
       // Cheap when no backup is due: no network call. The background job
