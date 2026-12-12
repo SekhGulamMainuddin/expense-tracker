@@ -154,7 +154,7 @@ Future<void> setupServiceLocator() async {
   );
 
   getIt.registerLazySingleton<DeleteAccountRepository>(
-    () => DeleteAccountRepositoryImpl(getIt(), getIt(), getIt()),
+    () => DeleteAccountRepositoryImpl(getIt(), getIt(), getIt(), getIt()),
   );
 
   getIt.registerLazySingleton<SettingsLocalDataSource>(

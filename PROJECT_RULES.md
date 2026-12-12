@@ -60,6 +60,16 @@ This document serves as the single source of truth for all AI assistants (Antigr
 
 ---
 
+## 6. Database Changes & Backup
+- **Read first**: `docs/BACKUP_ARCHITECTURE.md` before changing any table, migration, or anything under `lib/features/backup/`.
+- **New tables**: decide whether the table is backed up. If yes, add it to `AppDatabase.backupTables` with its primary-key column; the change-tracking triggers are then created automatically.
+- **Triggers only after all steps**: never create triggers inside a single `onUpgrade` version step. `_createSyncTriggers()` runs once after every step, so a multi-version upgrade never references a table that does not exist yet.
+- **Per-device state**: store it in `key_value_store` under a `device.` key (never backed up). Backup bookkeeping uses `backup.` keys.
+- **Writes that come from Drive or the Sheet** must not be queued back: use `BackupLocalDataSource.applyChanges` / `SheetSyncLocalDataSource.fromSheet`, which clear the change entries their own writes create.
+- **Tests**: add the new table to the drop list in the "upgrading a v4 database" test in `test/features/backup/backup_repository_test.dart`.
+
+---
+
 ## Folder Structure Reference
 - `lib/core/`: Global styles, widgets, and utilities.
 - `lib/features/<name>/domain/`: Interfaces and entities.

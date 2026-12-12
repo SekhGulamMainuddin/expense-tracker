@@ -1,6 +1,6 @@
 # Expense Tracker
 
-An offline-first personal expense tracker for Android and iOS. Your data lives in a local SQLite database on your device; signing in with Google adds an automatic backup to a private folder in your own Google Drive.
+An offline-first personal expense tracker for Android and iOS. Your data lives in a local SQLite database on your device; signing in with Google adds an automatic, incremental backup to a private folder in your own Google Drive, optional two-way sync with your own Google Sheet, and reminders to remove quarterly bank interest from your account.
 
 ---
 
@@ -41,11 +41,23 @@ An offline-first personal expense tracker for Android and iOS. Your data lives i
 - **Incremental Google Drive backup** ([how it works](docs/BACKUP_ARCHITECTURE.md)) — stored in Drive's `appDataFolder`, a private per-app area that other apps and the Drive UI cannot see. The first backup uploads one compressed snapshot of the database; after that, each backup uploads only the rows that changed (typically well under 1 KB for a day's expenses), and nothing at all if nothing changed. Once the small change files add up, they are folded into a fresh snapshot automatically.
 - **Scheduled like WhatsApp** — choose daily, weekly, monthly, or manual-only in Profile. A background job (Android WorkManager; iOS background refresh, which iOS schedules at its own discretion) runs it even when the app is closed. Profile shows the last backup time, size on Drive, and changes not yet backed up, with a *Back up* button.
 - **Restore** — a new phone downloads the snapshot plus change files; a phone that already has the backup downloads only what it is missing. The restore is assembled in a separate file and swapped in only once complete, so a dropped connection never leaves you with half your data.
-- **Google Sheet sync (two-way)** — paste the link of your own expense spreadsheet (year tabs named like `2026 Expenditure`) and grant Google Sheets access. A one-time import brings the sheet's history into the app, with a category picked for each recurring description. From then on, expenses added, edited or deleted in the app appear in the sheet within seconds, in the right month and day, numbered, merged and coloured the way the sheet is kept (month colours come from its `Color Code Rules` tab), with the monthly total kept up to date. Rows you type, edit or delete in the sheet come back into the app when it opens, on *Sync now*, and in the background. Each app-managed row carries a hidden tag (Sheets developer metadata), so it is found again even after rows move. Rows the app can't read (date ranges, totals) are listed and left untouched. If an expense changes on both sides between syncs, the app's version wins and the sheet's version is kept in a conflicts list, from which it can be applied.
-- **Bank interest reminders** — savings interest is credited on the last day of each quarter and is meant to be removed from the account. The app tracks each quarter and posts a reminder at 10:00 on the credit date, repeating daily until you tap **Settled** (enter the amount removed) or **Bank delayed** (pauses reminders for a week; press again if it is still late). Both buttons are on the notification itself; Bank delayed works without opening the app. Reminders are scheduled when the app opens and by the background job. Settlements are written to the linked sheet's `Credit Interest Payment` tab (year merged, quarter rows), its existing rows are imported as history, and a settlement typed there is picked up. Interest is kept separate from expenses.
 - **Delete account** — removes the Drive backup, wipes the local database, and signs you out.
 
 > **On privacy:** the backup is not end-to-end encrypted. It is protected by your Google account and by Drive's app-private storage — Google can technically access it, as with any unencrypted Drive content. If you want zero-knowledge backup, don't connect Drive; the app is fully functional offline without it.
+
+### Google Sheet sync (two-way)
+- **Link your own sheet** — Profile → *Link Google Sheet*, paste its link. It needs year tabs named like `2026 Expenditure` (month merged down column A, day merged down B, `n. description` in C, amount in D, monthly total in E). Google Sheets access is asked for only at this point.
+- **One-time import** — reads every year tab, lets you pick a category for each recurring description (suggested from names and common words; saved as rules for later rows), links rather than duplicates expenses already in the app, and lists rows it can't read (date ranges, total lines) without touching them.
+- **App → sheet** — within seconds of adding, editing, or deleting an expense: right month and day, numbered, month/day cells re-merged, month colour from the `Color Code Rules` tab, monthly total updated on every row of the month. A year without a tab gets one copied from the latest.
+- **Sheet → app** — rows you add, edit, or delete in the sheet come into the app when it opens or resumes, on *Sync now* (which also checks older years), and in the background job. Each app-managed row carries a hidden tag (Sheets developer metadata), so it is found again after rows move.
+- **Conflicts** — if the same expense changed on both sides between syncs, the app's version wins (Sheets records no edit times) and the sheet's version is kept in a list on Profile, from which it can be applied.
+- Offline changes queue up and are sent when back online; failures back off from 1 to 30 minutes.
+
+### Bank interest reminders
+- Savings interest is credited on the last day of each quarter (31 Mar, 30 Jun, 30 Sep, 31 Dec) and is meant to be removed from the account. Profile → *Bank interest* shows the quarters still to settle and the settled history.
+- A reminder at 10:00 on the credit date repeats daily until you tap **Settled** (enter the amount removed) or **Bank delayed** (pauses for a week; press again if still late). Both buttons are on the notification; *Bank delayed* works without opening the app.
+- Reminders are (re)scheduled when the app opens or resumes and by the background job, so a new quarter is picked up even if the app is never opened.
+- With a linked sheet: the `Credit Interest Payment` tab's rows are imported as history, each settlement is written there (year merged per block, quarters in order), and a settlement typed there is picked up. Interest is kept separate from expenses and budgets.
 
 ---
 
@@ -60,19 +72,22 @@ fvm dart run build_runner build --delete-conflicting-outputs
 fvm flutter run
 ```
 
-Google Sign-In, Drive backup and Sheets sync need your own Firebase project; for Sheets, enable the Google Sheets API and add the `spreadsheets` scope on the OAuth consent screen (publishing status *In production*). Without it the app still builds, but you will not get past the login screen.
+Google Sign-In, Drive backup and Sheets sync need your own Firebase project. Without it the app still builds, but you will not get past the login screen.
 
 1. Create a Firebase project and add an Android and/or iOS app.
 2. Enable **Google** under Authentication → Sign-in method.
 3. Drop `google-services.json` into `android/app/` and `GoogleService-Info.plist` into `ios/Runner/`.
 4. Regenerate `lib/firebase_options.dart` with `flutterfire configure`.
 5. Enable the **Google Drive API** in the matching Google Cloud project.
+6. For Sheets sync: enable the **Google Sheets API**, add the `.../auth/spreadsheets` scope under Google Auth Platform → Data Access, and set Audience → publishing status to **In production** (in *Testing*, Google expires the grant after 7 days). Verification is not needed for personal use; the consent screen shows an "unverified app" warning once.
+
+Interest reminders need notification permission (asked once on first launch). Android scheduling uses inexact alarms, so no exact-alarm permission is required; reminders survive a reboot.
 
 ### Everyday commands
 
 ```bash
 fvm flutter analyze                                        # lints and type checks
-fvm flutter test                                           # unit tests
+fvm flutter test                                           # unit tests (in-memory SQLite, fake Drive and Sheets)
 fvm dart run build_runner build --delete-conflicting-outputs   # after touching a table, model, or API
 ```
 
@@ -91,7 +106,8 @@ UI → Cubit → Repository (domain interface) → RepositoryImpl (data) → Dat
 - **Dependency injection** — GetIt only. No `BlocProvider`, no `context.read`. Screen-scoped Cubits live in a named GetIt scope (`lib/core/di/cubit_scope.dart`) and are resolved with `getIt<T>()` rather than passed through widget constructors.
 - **Error handling** — repositories return `ResultFuture<T>`, a sealed `Success` / `Error` pair. Cubits resolve it with `fold`.
 - **State** — one `sealed class` per Cubit, no Equatable and no `const`, so every emit rebuilds.
-- **Storage** — Drift over SQLite. Expenses, a self-referencing category tree, a typed key-value store for preferences, and custom icons.
+- **Storage** — Drift over SQLite (schema v7). Expenses, a self-referencing category tree, a typed key-value store for preferences, custom icons, interest quarters, and the sync bookkeeping: `sync_changes` (filled by SQLite triggers for the incremental backup — see [docs/BACKUP_ARCHITECTURE.md](docs/BACKUP_ARCHITECTURE.md)), and `sheet_changes` / `sheet_links` / `category_rules` / `sheet_conflicts` for the Sheets sync.
+- **Background work** — one `workmanager` periodic task (every 6 h, network required) runs the Drive backup if due, sends queued Sheets changes, and refreshes interest reminders. It builds only what it needs, without GetIt or Firebase, and gets Google tokens without UI.
 - **Navigation** — go_router, with an `indexedStack` shell for the Home/Settings tabs. Always navigate via a screen's `routeName`.
 - **UI** — `flutter_screenutil` for all sizing (`.w`, `.h`, `.r`, `.sp`) against a 390×844 design, themed through `AppPalette`, localized with `easy_localization`.
 
@@ -108,11 +124,17 @@ lib/
 │   └── widgets/        shared components
 └── features/
     ├── add_expense/    create, view, edit, delete one expense
-    ├── auth/           Google Sign-In and Drive authorization
+    ├── auth/           Google Sign-In; Drive and Sheets authorization
+    ├── backup/         incremental Drive backup, restore, background job
     ├── home/           dashboard, charts, recent activity
-    ├── profile/        backup, restore, account deletion
+    ├── interest/       quarterly bank interest, reminders, interest tab
+    ├── profile/        profile screen, Drive connection, account deletion
     ├── settings/       categories, budgets, currency, theme
+    ├── sheet_sync/     Google Sheet parser, planner, two-way sync
     └── transactions/   filtered and searchable history
+
+docs/
+└── BACKUP_ARCHITECTURE.md   how the incremental backup works and how to extend it
 ```
 
 Amounts are stored twice per row: `amount` as entered, and `baseAmount` normalized to the base currency. Aggregation always runs on `baseAmount`, so totals stay correct no matter which currency an expense was logged in, and the rate in force at entry time is never retroactively rewritten.
