@@ -12,6 +12,7 @@ import 'package:workmanager/workmanager.dart';
 import 'package:expense_tracker/features/auth/domain/auth_repository.dart';
 import 'package:expense_tracker/features/backup/background/backup_worker.dart';
 import 'package:expense_tracker/features/backup/domain/repositories/backup_repository.dart';
+import 'package:expense_tracker/features/sheet_sync/presentation/sheet_sync_coordinator.dart';
 
 Future<void> initApp() async {
   await EasyLocalization.ensureInitialized();
@@ -35,6 +36,11 @@ Future<void> initApp() async {
 
   await Workmanager().initialize(backupCallbackDispatcher);
   unawaited(_startAutoBackup());
+
+  // Sends expense changes to the linked Google Sheet as they happen.
+  getIt<SheetSyncCoordinator>()
+    ..start()
+    ..onAppResumed();
 }
 
 /// Schedules the background job for a signed-in user (also covers installs

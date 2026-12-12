@@ -6,6 +6,7 @@ import 'package:expense_tracker/features/home/presentation/screens/home_screen.d
 import 'package:expense_tracker/features/profile/presentation/screens/profile_screen.dart';
 import 'package:expense_tracker/features/settings/presentation/screens/category_editor_screen.dart';
 import 'package:expense_tracker/features/settings/presentation/screens/settings_screen.dart';
+import 'package:expense_tracker/features/sheet_sync/presentation/screens/sheet_import_screen.dart';
 import 'package:expense_tracker/features/transactions/presentation/screens/transaction_list_screen.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
@@ -80,6 +81,12 @@ final class AppRouter {
           path: ProfileScreen.routeName,
           name: ProfileScreen.routeName,
           builder: (context, state) => const ProfileScreen(),
+        ),
+        GoRoute(
+          parentNavigatorKey: parentNavigatorKey,
+          path: SheetImportScreen.routeName,
+          name: SheetImportScreen.routeName,
+          builder: (context, state) => const SheetImportScreen(),
         ),
         GoRoute(
           parentNavigatorKey: parentNavigatorKey,

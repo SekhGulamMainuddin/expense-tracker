@@ -11,6 +11,7 @@ import 'package:expense_tracker/features/settings/presentation/cubit/settings_st
 import 'package:expense_tracker/core/di/service_locator.dart';
 
 import 'package:expense_tracker/features/backup/domain/repositories/backup_repository.dart';
+import 'package:expense_tracker/features/sheet_sync/presentation/sheet_sync_coordinator.dart';
 
 class MainApp extends StatefulWidget {
   const MainApp({super.key});
@@ -34,6 +35,10 @@ class _MainAppState extends State<MainApp> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && getIt.isRegistered<SheetSyncCoordinator>()) {
+      // Pick up edits made in the sheet while the app was away.
+      getIt<SheetSyncCoordinator>().onAppResumed();
+    }
     if (state == AppLifecycleState.paused || state == AppLifecycleState.detached) {
       // Cheap when no backup is due: no network call. The background job
       // covers the app being closed; this covers a due backup sooner.

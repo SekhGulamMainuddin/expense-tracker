@@ -16,6 +16,7 @@ class AuthRepositoryImpl implements AuthRepository {
   GoogleSignInAccount? _googleAccount;
 
   static const driveScope = 'https://www.googleapis.com/auth/drive.appdata';
+  static const sheetsScope = 'https://www.googleapis.com/auth/spreadsheets';
 
   @override
   String? get currentUserEmail => _firebaseAuth.currentUser?.email;
@@ -58,7 +59,15 @@ class AuthRepositoryImpl implements AuthRepository {
   }
 
   @override
-  ResultVoid requestDrivePermission() async {
+  ResultVoid requestDrivePermission() => _requestScope(driveScope);
+
+  @override
+  ResultVoid requestSheetsPermission() => _requestScope(sheetsScope);
+
+  @override
+  Future<String?> getSheetsAccessToken() => _tokenFor(sheetsScope);
+
+  ResultVoid _requestScope(String scope) async {
     try {
       final account = await _ensureAccount();
       if (account == null) {
@@ -66,7 +75,7 @@ class AuthRepositoryImpl implements AuthRepository {
       }
 
       final existing = await account.authorizationClient.authorizationForScopes(
-        [driveScope],
+        [scope],
       );
 
       if (existing != null && existing.accessToken.isNotEmpty) {
@@ -74,7 +83,7 @@ class AuthRepositoryImpl implements AuthRepository {
       }
 
       final result = await account.authorizationClient.authorizeScopes([
-        driveScope,
+        scope,
       ]);
 
       if (result.accessToken.isNotEmpty) {
@@ -100,12 +109,14 @@ class AuthRepositoryImpl implements AuthRepository {
   }
 
   @override
-  Future<String?> getDriveAccessToken() async {
+  Future<String?> getDriveAccessToken() => _tokenFor(driveScope);
+
+  Future<String?> _tokenFor(String scope) async {
     final account = await _ensureAccount();
     if (account == null) return null;
 
     final authz = await account.authorizationClient.authorizationForScopes([
-      driveScope,
+      scope,
     ]);
 
     return authz?.accessToken;

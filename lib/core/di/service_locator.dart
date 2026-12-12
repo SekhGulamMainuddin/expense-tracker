@@ -34,6 +34,11 @@ import 'package:expense_tracker/features/backup/data/datasources/backup_schedule
 import 'package:expense_tracker/features/backup/data/repositories/backup_repository_impl.dart';
 import 'package:expense_tracker/features/backup/domain/repositories/backup_repository.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:expense_tracker/features/sheet_sync/data/datasources/sheet_sync_local_data_source.dart';
+import 'package:expense_tracker/features/sheet_sync/data/datasources/sheets_gateway.dart';
+import 'package:expense_tracker/features/sheet_sync/data/repositories/sheet_sync_repository_impl.dart';
+import 'package:expense_tracker/features/sheet_sync/domain/repositories/sheet_sync_repository.dart';
+import 'package:expense_tracker/features/sheet_sync/presentation/sheet_sync_coordinator.dart';
 import 'package:expense_tracker/features/profile/data/datasources/drive_remote_data_source.dart';
 import 'package:expense_tracker/core/database/app_database.dart';
 import 'package:expense_tracker/core/exchange/data/datasources/exchange_rate_local_data_source.dart';
@@ -106,6 +111,25 @@ Future<void> setupServiceLocator() async {
       restoreStagingFile: AppDatabase.getRestoreStagingFile,
       openDatabase: AppDatabase.fromFile,
     ),
+  );
+
+  getIt.registerLazySingleton<SheetSyncLocalDataSource>(
+    () => SheetSyncLocalDataSource(getIt<AppDatabase>()),
+  );
+
+  getIt.registerLazySingleton<SheetsGateway>(
+    () => GoogleSheetsGateway(
+      GoogleSheetsGateway.createDio(() => getIt<AuthRepository>().getSheetsAccessToken()),
+    ),
+  );
+
+  getIt.registerLazySingleton<SheetSyncRepository>(
+    () => SheetSyncRepositoryImpl(local: getIt(), gateway: getIt()),
+  );
+
+  getIt.registerLazySingleton<SheetSyncCoordinator>(
+    () => SheetSyncCoordinator(getIt()),
+    dispose: (coordinator) => coordinator.stop(),
   );
 
   getIt.registerLazySingleton<DeleteAccountLocalDataSource>(
@@ -211,12 +235,17 @@ Future<void> resetServiceLocator() async {
   if (getIt.isRegistered<ExchangeRateCubit>()) {
     await getIt<ExchangeRateCubit>().close();
   }
+  if (getIt.isRegistered<SheetSyncCoordinator>()) {
+    await getIt<SheetSyncCoordinator>().stop();
+  }
   if (getIt.isRegistered<AppDatabase>()) {
     await getIt<AppDatabase>().close();
   }
 
   await getIt.reset();
   await setupServiceLocator();
+  // Listens to the (new) database for changes to send to the sheet.
+  getIt<SheetSyncCoordinator>().start();
 }
 
 /// Moves a restored database (see `RestoreNeedsReload`) over the live file

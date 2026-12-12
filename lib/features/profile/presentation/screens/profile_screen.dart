@@ -4,6 +4,8 @@ import 'package:expense_tracker/core/di/cubit_scope.dart';
 import 'package:expense_tracker/core/di/service_locator.dart';
 import 'package:expense_tracker/features/backup/presentation/cubit/backup_cubit.dart';
 import 'package:expense_tracker/features/backup/presentation/widgets/backup_card.dart';
+import 'package:expense_tracker/features/sheet_sync/presentation/cubit/sheet_sync_cubit.dart';
+import 'package:expense_tracker/features/sheet_sync/presentation/widgets/sheet_sync_card.dart';
 import 'package:expense_tracker/core/utils/ui_extensions.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
@@ -32,6 +34,7 @@ class ProfileScreen extends StatefulWidget {
 
 class _ProfileScreenState extends State<ProfileScreen> {
   String? _backupScope;
+  String? _sheetScope;
 
   @override
   void initState() {
@@ -41,11 +44,16 @@ class _ProfileScreenState extends State<ProfileScreen> {
       scopeName: 'backup_scope',
       create: () => BackupCubit(getIt())..load(),
     );
+    _sheetScope = CubitScope.open<SheetSyncCubit>(
+      scopeName: 'sheet_sync_scope',
+      create: () => SheetSyncCubit(getIt(), getIt())..load(),
+    );
   }
 
   @override
   void dispose() {
     CubitScope.close(_backupScope);
+    CubitScope.close(_sheetScope);
     super.dispose();
   }
 
@@ -94,7 +102,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       if (!connected) return const SizedBox.shrink();
                       return Padding(
                         padding: EdgeInsets.only(top: 24.h),
-                        child: const BackupCard(),
+                        child: Column(
+                          children: [const BackupCard(), SizedBox(height: 24.h), const SheetSyncCard()],
+                        ),
                       );
                     },
                   ),

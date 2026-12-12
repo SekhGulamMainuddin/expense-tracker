@@ -103,6 +103,7 @@ class BackupLocalDataSource {
 
     await _db.transaction(() async {
       final before = (await readPendingChanges()).maxSeq;
+      final sheetBefore = await _maxSheetChangeSeq();
 
       for (final change in changes) {
         final pk = AppDatabase.backupTables[change.table];
@@ -131,7 +132,15 @@ class BackupLocalDataSource {
       }
 
       await (_db.delete(_db.syncChanges)..where((c) => c.seq.isBiggerThanValue(before))).go();
+      // The linked sheet already has what Drive had: don't queue it again.
+      await (_db.delete(_db.sheetChanges)..where((c) => c.seq.isBiggerThanValue(sheetBefore))).go();
     });
+  }
+
+  Future<int> _maxSheetChangeSeq() async {
+    final max = _db.sheetChanges.seq.max();
+    final query = _db.selectOnly(_db.sheetChanges)..addColumns([max]);
+    return (await query.getSingle()).read(max) ?? 0;
   }
 
   Future<Set<String>> _columnsOf(String table) async {
@@ -142,7 +151,7 @@ class BackupLocalDataSource {
   /// Integer primary keys must be bound as integers, or `id = '12'` would
   /// compare text to an integer column and match nothing.
   Object _keyVariable(String table, String key) =>
-      AppDatabase.backupTables[table] == 'id' ? int.parse(key) : key;
+      AppDatabase.integerKeys.contains(AppDatabase.backupTables[table]) ? int.parse(key) : key;
 
   // ---------------------------------------------------------------------------
   // Snapshot
@@ -161,6 +170,7 @@ class BackupLocalDataSource {
   /// lock copied in with the snapshot belongs to another run.
   Future<void> resetTrackingAfterRestore() async {
     await _db.delete(_db.syncChanges).go();
+    await _db.delete(_db.sheetChanges).go();
     await _db.keyValueStoreDao.deleteKey(_lockKey);
   }
 

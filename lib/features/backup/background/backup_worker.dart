@@ -2,10 +2,14 @@ import 'dart:ui';
 
 import 'package:expense_tracker/core/database/app_database.dart';
 import 'package:expense_tracker/features/profile/data/datasources/drive_remote_data_source.dart';
+import 'package:expense_tracker/features/sheet_sync/data/datasources/sheet_sync_local_data_source.dart';
+import 'package:expense_tracker/features/sheet_sync/data/datasources/sheets_gateway.dart';
+import 'package:expense_tracker/features/sheet_sync/data/repositories/sheet_sync_repository_impl.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:workmanager/workmanager.dart';
 
-import '../data/datasources/background_drive_token.dart';
+import 'package:expense_tracker/core/auth_background_token.dart';
+import 'package:expense_tracker/features/auth/data/repositories/auth_repository_impl.dart';
 import '../data/datasources/backup_local_data_source.dart';
 import '../data/datasources/backup_remote_data_source.dart';
 import '../data/datasources/backup_scheduler.dart';
@@ -24,10 +28,14 @@ void backupCallbackDispatcher() {
       final email = await local.getAccountEmail();
       if (email == null) return true; // Signed out since scheduling.
 
-      final token = BackgroundDriveToken(email);
+      // Changes the app could not send to the linked sheet (offline, app
+      // closed right after an edit) and edits made in the sheet meanwhile.
+      final sheetOk = await _syncSheet(db, email);
+
+      final token = BackgroundGoogleToken(email, AuthRepositoryImpl.driveScope);
       // No token means Drive access was revoked or needs a prompt: retrying
       // cannot fix that, so report success and wait for the next window.
-      if (await token.get() == null) return true;
+      if (await token.get() == null) return sheetOk;
 
       final repository = BackupRepositoryImpl(
         local: local,
@@ -44,11 +52,25 @@ void backupCallbackDispatcher() {
       final result = await repository.backUpIfDue();
       // `false` asks Android's WorkManager to retry with backoff, which
       // suits the failures left here: network drops and Drive hiccups.
-      return result.fold((_) => true, (_) => false);
+      return result.fold((_) => sheetOk, (_) => false);
     } catch (_) {
       return false;
     } finally {
       await db.close();
     }
   });
+}
+
+/// `false` asks for a retry; a sheet that is not linked, or whose access was
+/// revoked, is not something a retry can fix.
+Future<bool> _syncSheet(AppDatabase db, String email) async {
+  final local = SheetSyncLocalDataSource(db);
+  if ((await local.getConnection())?.imported != true) return true;
+  final token = BackgroundGoogleToken(email, AuthRepositoryImpl.sheetsScope);
+  if (await token.get() == null) return true;
+  final repository = SheetSyncRepositoryImpl(
+    local: local,
+    gateway: GoogleSheetsGateway(GoogleSheetsGateway.createDio(token.get)),
+  );
+  return (await repository.sync()).isSuccess;
 }

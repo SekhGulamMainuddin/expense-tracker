@@ -1,0 +1,512 @@
+import 'package:drift/drift.dart' show Variable;
+import 'package:drift/native.dart';
+import 'package:expense_tracker/core/database/app_database.dart';
+import 'package:expense_tracker/core/domain/entities/currency.dart';
+import 'package:expense_tracker/features/backup/data/datasources/backup_local_data_source.dart';
+import 'package:expense_tracker/features/backup/data/models/backup_manifest.dart';
+import 'package:expense_tracker/features/sheet_sync/data/datasources/sheet_sync_local_data_source.dart';
+import 'package:expense_tracker/features/sheet_sync/data/datasources/sheets_gateway.dart';
+import 'package:expense_tracker/features/sheet_sync/data/repositories/sheet_sync_repository_impl.dart';
+import 'package:expense_tracker/features/sheet_sync/data/sheet/grid_tab.dart';
+import 'package:expense_tracker/features/sheet_sync/domain/entities/sheet_sync_entities.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'sheet_fixture.dart';
+
+const sheetUrl = 'https://docs.google.com/spreadsheets/d/1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789/edit#gid=0';
+
+/// Google Sheets in memory. Batches are atomic, as in the real API.
+class FakeSheets implements SheetsGateway {
+  FakeSheets(List<GridTab> tabs) : book = GridWorkbook(tabs);
+
+  final GridWorkbook book;
+  int tabReads = 0;
+  int batches = 0;
+  bool failNextApply = false;
+
+  GridTab tab(String title) => book.byTitle(title)!;
+
+  @override
+  Future<SpreadsheetInfo> getInfo(String spreadsheetId) async => SpreadsheetInfo(title: 'Expenditure', tabs: [
+        for (final t in book.tabs.values)
+          SheetTabInfo(sheetId: t.sheetId, title: t.title, index: t.index, rowCount: t.rows.length),
+        const SheetTabInfo(sheetId: 900, title: 'Credit Interest Payment', index: 9, rowCount: 11),
+      ]);
+
+  @override
+  Future<GridTab> readTab(String spreadsheetId, SheetTabInfo info) async {
+    tabReads++;
+    return book.tabs[info.sheetId]!.copy();
+  }
+
+  @override
+  Future<Map<int, String>> readMonthColors(String spreadsheetId) async => monthColors;
+
+  @override
+  Future<void> apply(String spreadsheetId, List<SheetEdit> edits) async {
+    if (failNextApply) {
+      failNextApply = false;
+      throw Exception('network dropped');
+    }
+    // All or nothing: apply to copies, then swap in.
+    final trial = GridWorkbook([for (final t in book.tabs.values) t.copy()]);
+    trial.apply(edits);
+    book.tabs
+      ..clear()
+      ..addAll(trial.tabs);
+    batches++;
+  }
+
+  @override
+  Future<int?> findTaggedSheetId(String spreadsheetId, String expenseId) async {
+    for (final t in book.tabs.values) {
+      if (t.rowTags.containsValue(expenseId)) return t.sheetId;
+    }
+    return null;
+  }
+}
+
+void main() {
+  late AppDatabase db;
+  late SheetSyncLocalDataSource local;
+  late FakeSheets sheets;
+  late SheetSyncRepositoryImpl repo;
+  late DateTime now;
+  late int food, travel, bills;
+
+  T ok<T>(dynamic result) {
+    expect(result.failureOrNull?.message, isNull);
+    return result.dataOrNull as T;
+  }
+
+  GridTab tab2026() => sheets.tab('2026 Expenditure');
+
+  Future<int> addInApp(DateTime date, String title, double amount, {int? category, Currency currency = Currency.inr}) =>
+      db.expenseDao.addExpense(
+          amount: amount, baseAmount: amount, title: title, categoryId: category ?? food, currency: currency, date: date);
+
+  Future<Map<String, Object?>> expenseRow(int id) async =>
+      (await db.customSelect('SELECT * FROM expenses WHERE id = ?', variables: [Variable(id)]).getSingle()).data;
+
+  Future<void> connectAndImport([Map<String, int> rules = const {}]) async {
+    ok(await repo.connect(sheetUrl));
+    ok(await repo.runImport(categoryByDescription: rules));
+  }
+
+  setUp(() async {
+    db = AppDatabase.forTesting(NativeDatabase.memory());
+    local = SheetSyncLocalDataSource(db);
+    food = await db.expenseDao.createCategory(title: 'Food & Drinks', icon: 'restaurant', color: 1);
+    travel = await db.expenseDao.createCategory(title: 'Travel', icon: 'car', color: 2);
+    bills = await db.expenseDao.createCategory(title: 'Bills', icon: 'bill', color: 3);
+    sheets = FakeSheets([
+      buildTab('2025 Expenditure', sheetId: 5, index: 0, [
+        ('December', 12, [
+          ('30th December', [('1. Lunch', 100), ('2. Cab', 80)]),
+        ]),
+      ]),
+      sample2026(sheetId: 6).copy(index: 1),
+    ]);
+    now = DateTime(2026, 12, 12, 20);
+    repo = SheetSyncRepositoryImpl(local: local, gateway: sheets, clock: () => now);
+  });
+
+  tearDown(() => db.close());
+
+  group('connect', () {
+    test('accepts a Sheets URL or a bare id, rejects anything else', () {
+      expect(SheetSyncRepositoryImpl.spreadsheetIdFrom(sheetUrl), '1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789');
+      expect(SheetSyncRepositoryImpl.spreadsheetIdFrom(' 1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789 '),
+          '1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789');
+      expect(SheetSyncRepositoryImpl.spreadsheetIdFrom('https://example.com/x'), isNull);
+    });
+
+    test('refuses a sheet without year tabs', () async {
+      sheets.book.tabs.clear();
+      final result = await repo.connect(sheetUrl);
+      expect(result.failureOrNull?.message, contains('2026 Expenditure'));
+      expect(await local.getConnection(), isNull);
+    });
+
+    test('changes are queued only once a sheet is linked, starting from empty', () async {
+      await addInApp(DateTime(2026, 12, 1), 'Before linking', 10);
+      expect(await local.countPending(), 0);
+
+      ok(await repo.connect(sheetUrl));
+      expect(await local.countPending(), 0);
+      await addInApp(DateTime(2026, 12, 2), 'After linking', 10);
+      expect(await local.countPending(), 1);
+    });
+
+    test('sync does nothing until the history is imported', () async {
+      ok(await repo.connect(sheetUrl));
+      await addInApp(DateTime(2026, 12, 2), 'Waiting', 10);
+      final report = ok<SyncReport>(await repo.sync());
+      expect(report.ran, isFalse);
+      expect(sheets.batches, 0);
+    });
+  });
+
+  group('import', () {
+    test('preview counts rows, groups descriptions and suggests categories', () async {
+      ok(await repo.connect(sheetUrl));
+      await addInApp(DateTime(2026, 1, 5), 'PG Rent', 11000, category: bills); // already in the app
+
+      final preview = ok<ImportPreview>(await repo.previewImport());
+
+      expect(preview.tabs, ['2025 Expenditure', '2026 Expenditure']);
+      expect(preview.readableRows, 2 + 11, reason: 'the date-range row is unreadable');
+      expect(preview.alreadyInApp, 1);
+      expect(preview.unreadable.single.reason, contains('not a single day'));
+      expect(preview.unreadable.single.row, greaterThan(1));
+      final lunch = preview.groups.firstWhere((g) => g.key == 'lunch');
+      expect(lunch.count, 3);
+      expect(lunch.suggestedCategoryId, food);
+      expect(preview.groups.firstWhere((g) => g.key == 'cab').suggestedCategoryId, travel);
+      expect(preview.groups.first.count, greaterThanOrEqualTo(preview.groups.last.count));
+    });
+
+    test('creates expenses, tags every row, and queues nothing to send back', () async {
+      ok(await repo.connect(sheetUrl));
+      final count = ok<int>(await repo.runImport(categoryByDescription: {'donations': bills}));
+
+      expect(count, 13);
+      final rows = await db.customSelect('SELECT * FROM expenses ORDER BY date, id').get();
+      expect(rows, hasLength(13));
+      final donation = rows.singleWhere((r) => r.data['title'] == 'Donations').data;
+      expect(donation['category_id'], bills);
+      expect(donation['base_amount'], 1200.0);
+      expect(DateTime.fromMillisecondsSinceEpoch((donation['date'] as int) * 1000), DateTime(2026, 1, 1));
+      expect(rows.where((r) => r.data['title'] == 'Trip'), isEmpty, reason: 'date-range row not imported');
+
+      expect(tab2026().rowTags, hasLength(11));
+      expect(sheets.tab('2025 Expenditure').rowTags, hasLength(2));
+      expect((await local.allLinks()).values.every((l) => l.confirmed), isTrue);
+      expect(await local.countPending(), 0);
+      expect(await local.rules(), {'donations': bills});
+    });
+
+    test('an expense already in the app is linked, not duplicated', () async {
+      final existing = await addInApp(DateTime(2026, 1, 5), 'PG Rent', 11000, category: bills);
+      await connectAndImport();
+
+      final rent = await db.customSelect("SELECT id FROM expenses WHERE title = 'PG Rent'").get();
+      expect(rent.single.data['id'], existing);
+      expect(tab2026().rowTags.containsValue('$existing'), isTrue);
+    });
+
+    test('right after the import, a sync changes nothing', () async {
+      await connectAndImport();
+      final before = sheets.batches;
+
+      final report = ok<SyncReport>(await repo.sync());
+
+      expect(report.changes, 0);
+      expect(sheets.batches, before);
+    });
+
+    test('a failed tag batch is finished by the next sync, without duplicates', () async {
+      ok(await repo.connect(sheetUrl));
+      sheets.failNextApply = true; // first tab's tags never land
+      expect((await repo.runImport(categoryByDescription: const {})).isFailure, isTrue);
+      final unconfirmed = (await local.allLinks()).values.where((l) => !l.confirmed);
+      expect(unconfirmed, isNotEmpty);
+      await local.markImported();
+
+      ok<SyncReport>(await repo.sync(fullScan: true));
+
+      expect((await local.allLinks()).values.every((l) => l.confirmed), isTrue);
+      expect(await db.customSelect('SELECT id FROM expenses').get(), hasLength(13));
+      expect(sheets.tab('2025 Expenditure').rowTags, hasLength(2));
+    });
+  });
+
+  group('app -> sheet', () {
+    setUp(() => connectAndImport());
+
+    test('a new expense appears in its day, numbered, with totals and colour', () async {
+      final id = await addInApp(DateTime(2026, 1, 2, 13), 'Tea', 15);
+
+      final report = ok<SyncReport>(await repo.sync());
+
+      expect(report.writtenToSheet, 1);
+      final item = parse(tab2026()).itemTagged('$id')!;
+      expect(item.rawText, '5. Tea');
+      expect(item.date, DateTime(2026, 1, 2));
+      expectWellFormed(tab2026());
+      expect(await local.countPending(), 0);
+    });
+
+    test('a blank title goes in as "Category | Subcategory"', () async {
+      final coffee = await db.expenseDao.createCategory(title: 'Coffee', icon: 'c', color: 1, parentId: food);
+      final id = await db.expenseDao.addExpense(
+          amount: 90, baseAmount: 90, categoryId: coffee, date: DateTime(2026, 12, 12));
+      ok(await repo.sync());
+      expect(parse(tab2026()).itemTagged('$id')!.description, 'Food & Drinks | Coffee');
+    });
+
+    test('a foreign-currency expense is written in INR', () async {
+      final id = await db.expenseDao.addExpense(
+          amount: 10, baseAmount: 835.5, title: 'Netflix', categoryId: bills, currency: Currency.usd, date: DateTime(2026, 12, 3));
+      ok(await repo.sync());
+      expect(parse(tab2026()).itemTagged('$id')!.amount, 835.5);
+    });
+
+    test('an edit on the same day is written in place', () async {
+      final id = await addInApp(DateTime(2026, 12, 10), 'Dinner', 300);
+      ok(await repo.sync());
+      final rows = tab2026().rows.length;
+
+      await db.expenseDao.updateExpenseValues(
+          id: id, amount: 350, baseAmount: 350, title: 'Dinner out', categoryId: food, date: DateTime(2026, 12, 10));
+      ok(await repo.sync());
+
+      final item = parse(tab2026()).itemTagged('$id')!;
+      expect((item.description, item.amount), ('Dinner out', 350.0));
+      expect(tab2026().rows.length, rows);
+      expectWellFormed(tab2026());
+    });
+
+    test('a date change moves the row, even to another year', () async {
+      final id = await addInApp(DateTime(2026, 4, 3), 'Popcorn', 120);
+      ok(await repo.sync());
+
+      await db.expenseDao.updateExpenseValues(
+          id: id, amount: 120, baseAmount: 120, title: 'Popcorn', categoryId: food, date: DateTime(2025, 12, 31));
+      ok(await repo.sync());
+
+      expect(parse(tab2026()).itemTagged('$id'), isNull);
+      final moved = parse(sheets.tab('2025 Expenditure')).itemTagged('$id')!;
+      expect(moved.date, DateTime(2025, 12, 31));
+      expectWellFormed(tab2026());
+      expectWellFormed(sheets.tab('2025 Expenditure'));
+      expect((await local.allLinks())[id]!.tab, '2025 Expenditure');
+    });
+
+    test('a deletion removes the row and renumbers the day', () async {
+      final lunchId = int.parse(parse(tab2026()).items.firstWhere((i) => i.rawText == '2. Lunch').tag!);
+      await db.expenseDao.deleteExpense(lunchId);
+
+      final report = ok<SyncReport>(await repo.sync());
+
+      expect(report.deletedInSheet, 1);
+      expect(parse(tab2026()).monthBlock(1)!.days.first.items.map((i) => i.rawText), ['1. Donations', '2. Dinner']);
+      expectWellFormed(tab2026());
+      expect((await local.allLinks()).containsKey(lunchId), isFalse);
+    });
+
+    test('an expense in a year without a tab creates the tab from the latest one', () async {
+      final id = await addInApp(DateTime(2027, 1, 1), 'New year', 500);
+      ok(await repo.sync());
+
+      final tab2027 = sheets.tab('2027 Expenditure');
+      expect(tab2027.rows[0], tab2026().rows[0], reason: 'same header');
+      expect(parse(tab2027).itemTagged('$id')!.rawText, '1. New year');
+      expectWellFormed(tab2027);
+    });
+
+    test('a failed write keeps the change queued; the retry does not duplicate', () async {
+      final id = await addInApp(DateTime(2026, 12, 11), 'Juice', 60);
+      sheets.failNextApply = true;
+      expect((await repo.sync()).isFailure, isTrue);
+      expect(await local.countPending(), 1);
+      expect((ok<SheetSyncStatus>(await repo.getStatus())).lastError, contains('network dropped'));
+
+      ok(await repo.sync());
+
+      expect(parse(tab2026()).items.where((i) => i.tag == '$id'), hasLength(1));
+      expect(await local.countPending(), 0);
+      expect((ok<SheetSyncStatus>(await repo.getStatus())).lastError, isNull);
+    });
+  });
+
+  group('sheet -> app', () {
+    setUp(() => connectAndImport({'gym': bills}));
+
+    int idOf(String rawText) => int.parse(parse(tab2026()).items.firstWhere((i) => i.rawText == rawText).tag!);
+
+    test('an amount or description edited in the sheet updates the app', () async {
+      final id = idOf('3. Dinner');
+      final row = parse(tab2026()).itemTagged('$id')!.row;
+      tab2026().rows[row][2] = '3. Dinner with friends';
+      tab2026().rows[row][3] = 480;
+
+      final report = ok<SyncReport>(await repo.sync());
+
+      expect(report.updatedFromSheet, 1);
+      final e = await expenseRow(id);
+      expect((e['title'], e['base_amount'], e['amount']), ('Dinner with friends', 480.0, 480.0));
+      expect(await local.countPending(), 0, reason: 'not echoed back to the sheet');
+      expect(ok<SyncReport>(await repo.sync()).changes, 0, reason: 'stable afterwards');
+    });
+
+    test('a row typed into the sheet becomes an expense, filed by the saved rule', () async {
+      final t = tab2026();
+      final day = parse(t).monthBlock(4)!.days.single;
+      t.apply([
+        InsertRows(t.sheetId, day.end),
+        SetValues(t.sheetId, day.end, 2, [
+          ['2. Gym', 1500],
+        ]),
+      ]);
+
+      final report = ok<SyncReport>(await repo.sync());
+
+      expect(report.addedFromSheet, 1);
+      final gym = (await db.customSelect("SELECT * FROM expenses WHERE title = 'Gym'").getSingle()).data;
+      expect(gym['category_id'], bills);
+      expect(parse(tab2026()).items.firstWhere((i) => i.description == 'Gym').tag, '${gym['id']}');
+      expect(ok<SyncReport>(await repo.sync()).changes, 0);
+    });
+
+    test('an unknown description goes to Uncategorized', () async {
+      final t = tab2026();
+      final day = parse(t).monthBlock(4)!.days.single;
+      t.apply([
+        InsertRows(t.sheetId, day.end),
+        SetValues(t.sheetId, day.end, 2, [
+          ['2. Zxqv', 5],
+        ]),
+      ]);
+      ok(await repo.sync());
+      final row = (await db.customSelect("SELECT category_id FROM expenses WHERE title = 'Zxqv'").getSingle()).data;
+      final category = await db.customSelect('SELECT title FROM categories WHERE id = ?',
+          variables: [Variable(row['category_id'] as int)]).getSingle();
+      expect(category.data['title'], 'Uncategorized');
+    });
+
+    test('a row deleted in the sheet deletes the expense', () async {
+      final id = idOf('1. Movie');
+      final t = tab2026();
+      t.apply([DeleteRows(t.sheetId, parse(t).itemTagged('$id')!.row, parse(t).itemTagged('$id')!.row + 1)]);
+
+      final report = ok<SyncReport>(await repo.sync());
+
+      expect(report.deletedFromSheet, 1);
+      expect(await db.expenseDao.getExpenseById(id), isNull);
+      expect(await local.countPending(), 0);
+    });
+
+    test('a row emptied in the sheet counts as deleted and loses its tag', () async {
+      final id = idOf('2. Lunch');
+      final row = parse(tab2026()).itemTagged('$id')!.row;
+      tab2026().rows[row][2] = null;
+      tab2026().rows[row][3] = null;
+
+      ok(await repo.sync());
+
+      expect(await db.expenseDao.getExpenseById(id), isNull);
+      expect(tab2026().rowTags.containsValue('$id'), isFalse);
+    });
+
+    test('a row the app cannot read is reported, never guessed', () async {
+      final report = ok<SyncReport>(await repo.sync());
+      expect(report.skipped.single, contains('not a single day'));
+      expect((ok<SheetSyncStatus>(await repo.getStatus())).skippedRows, report.skipped);
+    });
+  });
+
+  group('conflicts', () {
+    setUp(() => connectAndImport());
+
+    test('edited on both sides: the app wins, the sheet version is kept', () async {
+      final item = parse(tab2026()).items.firstWhere((i) => i.rawText == '1. Dinner');
+      final id = int.parse(item.tag!);
+      tab2026().rows[item.row][3] = 999; // sheet edit
+      await db.expenseDao.updateExpenseValues( // app edit
+          id: id, amount: 250, baseAmount: 250, title: 'Dinner', categoryId: food, date: DateTime(2026, 1, 2));
+
+      final report = ok<SyncReport>(await repo.sync());
+
+      expect(report.conflicts, 1);
+      expect(parse(tab2026()).itemTagged('$id')!.amount, 250);
+      final conflict = ok<List<SheetConflictEntry>>(await repo.conflicts()).single;
+      expect(conflict.sheetVersion, contains('999'));
+      expect(conflict.appVersion, contains('250'));
+
+      ok(await repo.useSheetVersion(conflict.id));
+      ok(await repo.sync());
+      expect((await expenseRow(id))['base_amount'], 999.0);
+      expect(parse(tab2026()).itemTagged('$id')!.amount, 999);
+      expect(ok<List<SheetConflictEntry>>(await repo.conflicts()), isEmpty);
+    });
+
+    test('deleted in the sheet but edited in the app: the row comes back', () async {
+      final item = parse(tab2026()).items.firstWhere((i) => i.rawText == '1. Movie');
+      final id = int.parse(item.tag!);
+      final t = tab2026();
+      t.apply([DeleteRows(t.sheetId, item.row, item.row + 1)]);
+      await db.expenseDao.updateExpenseValues(
+          id: id, amount: 300, baseAmount: 300, title: 'Movie', categoryId: food, date: DateTime(2026, 4, 3));
+
+      final report = ok<SyncReport>(await repo.sync());
+
+      expect(report.conflicts, 1);
+      expect(parse(tab2026()).itemTagged('$id')!.amount, 300);
+      expect(ok<List<SheetConflictEntry>>(await repo.conflicts()).single.sheetVersion, isNull);
+    });
+  });
+
+  group('scan scope', () {
+    setUp(() => connectAndImport());
+
+    test('old-year edits wait for a full scan; untouched tabs are not read', () async {
+      final old = sheets.tab('2025 Expenditure');
+      final item = parse(old).items.first;
+      old.rows[item.row][3] = 111;
+      final reads = sheets.tabReads;
+
+      ok(await repo.sync());
+      expect(sheets.tabReads - reads, 1, reason: 'only the 2026 tab');
+      expect((await expenseRow(int.parse(item.tag!)))['base_amount'], 100.0);
+
+      ok(await repo.sync(fullScan: true));
+      expect((await expenseRow(int.parse(item.tag!)))['base_amount'], 111.0);
+    });
+
+    test('a row moved to another tab is followed, not deleted', () async {
+      final item = parse(tab2026()).items.firstWhere((i) => i.rawText == '1. Movie');
+      final id = int.parse(item.tag!);
+      // Simulate the tag moving with a row into the 2025 tab.
+      tab2026().rowTags.remove(item.row);
+      sheets.tab('2025 Expenditure').rowTags[3] = '$id';
+
+      ok(await repo.sync());
+
+      expect(await db.expenseDao.getExpenseById(id), isNotNull);
+      expect((await local.allLinks())[id]!.tab, '2025 Expenditure');
+    });
+  });
+
+  group('with the Drive backup', () {
+    test('restoring data from Drive does not queue it for the sheet', () async {
+      await connectAndImport();
+      await BackupLocalDataSource(db).applyChanges([
+        BackupRowChange(table: 'expenses', key: '999', row: {
+          'id': 999, 'title': 'From Drive', 'amount': 5.0, 'base_amount': 5.0,
+          'date': DateTime(2026, 12, 1).millisecondsSinceEpoch ~/ 1000, 'category_id': food, 'currency': 'inr',
+        }),
+      ]);
+      expect(await local.countPending(), 0);
+    });
+
+    test('links and category rules are backed up; per-device sync state is not', () async {
+      await connectAndImport({'lunch': food});
+      final tracked = (await BackupLocalDataSource(db).readPendingChanges()).rows.map((r) => r.table).toSet();
+      expect(tracked, containsAll(['sheet_links', 'category_rules']));
+      final kvKeys = (await BackupLocalDataSource(db).readPendingChanges())
+          .rows.where((r) => r.table == 'key_value_store').map((r) => r.key);
+      expect(kvKeys, contains('sheet.spreadsheetId'));
+      expect(kvKeys.where((k) => k.startsWith('device.')), isEmpty);
+    });
+  });
+
+  test('disconnecting forgets the sheet and stops queueing', () async {
+    await connectAndImport();
+    ok(await repo.disconnect());
+    await addInApp(DateTime(2026, 12, 12), 'After', 1);
+    expect(await local.countPending(), 0);
+    expect(await local.allLinks(), isEmpty);
+    expect((ok<SheetSyncStatus>(await repo.getStatus())).isLinked, isFalse);
+  });
+}
