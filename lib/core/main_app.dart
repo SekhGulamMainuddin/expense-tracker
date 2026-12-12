@@ -10,7 +10,7 @@ import 'package:expense_tracker/features/settings/presentation/cubit/settings_cu
 import 'package:expense_tracker/features/settings/presentation/cubit/settings_state.dart';
 import 'package:expense_tracker/core/di/service_locator.dart';
 
-import 'package:expense_tracker/features/profile/presentation/cubit/profile_cubit.dart';
+import 'package:expense_tracker/features/backup/domain/repositories/backup_repository.dart';
 
 class MainApp extends StatefulWidget {
   const MainApp({super.key});
@@ -35,8 +35,10 @@ class _MainAppState extends State<MainApp> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused || state == AppLifecycleState.detached) {
-      if (getIt.isRegistered<ProfileCubit>()) {
-        getIt<ProfileCubit>().syncDataInBackground();
+      // Cheap when no backup is due: no network call. The background job
+      // covers the app being closed; this covers a due backup sooner.
+      if (getIt.isRegistered<BackupRepository>()) {
+        getIt<BackupRepository>().backUpIfDue();
       }
     }
   }

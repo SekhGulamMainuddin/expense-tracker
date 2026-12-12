@@ -25,8 +25,15 @@ import 'package:expense_tracker/features/settings/data/repositories/settings_rep
 import 'package:expense_tracker/features/settings/domain/repositories/settings_repository.dart';
 import 'package:expense_tracker/features/settings/presentation/cubit/exchange_rate_cubit.dart';
 import 'package:expense_tracker/features/settings/presentation/cubit/settings_cubit.dart';
-import 'package:expense_tracker/features/profile/domain/repositories/drive_repository.dart';
-import 'package:expense_tracker/features/profile/data/repositories/drive_repository_impl.dart';
+import 'dart:io';
+
+import 'package:expense_tracker/core/phoenix.dart';
+import 'package:expense_tracker/features/backup/data/datasources/backup_local_data_source.dart';
+import 'package:expense_tracker/features/backup/data/datasources/backup_remote_data_source.dart';
+import 'package:expense_tracker/features/backup/data/datasources/backup_scheduler.dart';
+import 'package:expense_tracker/features/backup/data/repositories/backup_repository_impl.dart';
+import 'package:expense_tracker/features/backup/domain/repositories/backup_repository.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:expense_tracker/features/profile/data/datasources/drive_remote_data_source.dart';
 import 'package:expense_tracker/core/database/app_database.dart';
 import 'package:expense_tracker/core/exchange/data/datasources/exchange_rate_local_data_source.dart';
@@ -45,23 +52,9 @@ const _exchangeDioName = 'exchange_dio';
 Future<void> setupServiceLocator() async {
   // External — named Dio for Google Drive (auto-injects bearer token).
   getIt.registerLazySingleton<Dio>(
-    () {
-      final dio = Dio(
-        BaseOptions(baseUrl: 'https://www.googleapis.com/drive/v3'),
-      );
-      dio.interceptors.add(
-        InterceptorsWrapper(
-          onRequest: (options, handler) async {
-            final token = await getIt<AuthRepository>().getDriveAccessToken();
-            if (token != null) {
-              options.headers['Authorization'] = 'Bearer $token';
-            }
-            return handler.next(options);
-          },
-        ),
-      );
-      return dio;
-    },
+    () => DriveRemoteDataSource.createDio(
+      () => getIt<AuthRepository>().getDriveAccessToken(),
+    ),
     instanceName: _driveDioName,
   );
 
@@ -91,10 +84,27 @@ Future<void> setupServiceLocator() async {
     () => DriveRemoteDataSource(getIt(instanceName: _driveDioName)),
   );
 
-  getIt.registerLazySingleton<DriveRepository>(
-    () => DriveRepositoryImpl(
-      remoteDataSource: getIt(),
-      authRepository: getIt(),
+  getIt.registerLazySingleton<BackupLocalDataSource>(
+    () => BackupLocalDataSource(getIt<AppDatabase>()),
+  );
+
+  getIt.registerLazySingleton<BackupRemoteDataSource>(
+    () => DriveBackupRemoteDataSource(getIt()),
+  );
+
+  getIt.registerLazySingleton<BackupScheduler>(
+    () => WorkmanagerBackupScheduler(),
+  );
+
+  getIt.registerLazySingleton<BackupRepository>(
+    () => BackupRepositoryImpl(
+      local: getIt(),
+      remote: getIt(),
+      scheduler: getIt(),
+      schemaVersion: getIt<AppDatabase>().schemaVersion,
+      tempDirectory: getTemporaryDirectory,
+      restoreStagingFile: AppDatabase.getRestoreStagingFile,
+      openDatabase: AppDatabase.fromFile,
     ),
   );
 
@@ -207,4 +217,15 @@ Future<void> resetServiceLocator() async {
 
   await getIt.reset();
   await setupServiceLocator();
+}
+
+/// Moves a restored database (see `RestoreNeedsReload`) over the live file
+/// and remounts the app against it.
+Future<void> swapInRestoredDatabase(String stagedFilePath) async {
+  // Closes every connection to the live file before it is replaced.
+  await resetServiceLocator();
+  await AppDatabase.replaceDatabaseFile(File(stagedFilePath));
+  // Force the widget tree to remount so all BlocBuilders re-resolve
+  // getIt<...>() against the new singletons.
+  Phoenix.rebirth();
 }

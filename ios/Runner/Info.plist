@@ -8,7 +8,15 @@
 		<string>Expense Tracker</string>
 		<key>CFBundleExecutable</key>
 		<string>$(EXECUTABLE_NAME)</string>
-		<key>CFBundleIdentifier</key>
+		<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>com.expense.tracker.backup</string>
+	</array>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>fetch</string>
+	</array>
+	<key>CFBundleIdentifier</key>
 		<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
 		<key>CFBundleInfoDictionaryVersion</key>
 		<string>6.0</string>

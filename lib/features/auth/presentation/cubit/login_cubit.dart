@@ -1,17 +1,16 @@
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:expense_tracker/core/database/app_database.dart';
 import 'package:expense_tracker/core/di/service_locator.dart';
-import 'package:expense_tracker/core/phoenix.dart';
 import 'package:expense_tracker/features/auth/presentation/cubit/login_state.dart';
-import 'package:expense_tracker/features/profile/domain/repositories/drive_repository.dart';
+import 'package:expense_tracker/features/backup/domain/entities/backup_status.dart';
+import 'package:expense_tracker/features/backup/domain/repositories/backup_repository.dart';
 
 import '../../domain/auth_repository.dart';
 
 class LoginCubit extends Cubit<LoginState> {
-  LoginCubit(this._authRepository, this._driveRepository) : super(LoginInitial());
+  LoginCubit(this._authRepository, this._backupRepository) : super(LoginInitial());
 
   final AuthRepository _authRepository;
-  final DriveRepository _driveRepository;
+  final BackupRepository _backupRepository;
 
   Future<void> signInWithGoogle() async {
     emit(LoginLoading());
@@ -40,15 +39,21 @@ class LoginCubit extends Cubit<LoginState> {
 
   Future<void> _restoreBackup() async {
     emit(LoginSyncing());
-    final result = await _driveRepository.downloadBinary(AppDatabase.dbFileName);
+    // Before the restore, so a restored database inherits the account and
+    // the background job can back it up.
+    final email = _authRepository.currentUserEmail;
+    if (email != null) {
+      await _backupRepository.enableAutoBackup(accountEmail: email);
+    }
+
+    // Downloads only what this device is missing: nothing on a re-login to
+    // an up-to-date phone, the snapshot plus deltas on a new one.
+    final result = await _backupRepository.restore();
 
     await result.fold(
-      (bytes) async {
-        if (bytes != null) {
-          await resetServiceLocator();
-          final dbFile = await AppDatabase.getDatabaseFile();
-          await dbFile.writeAsBytes(bytes);
-          Phoenix.rebirth();
+      (outcome) async {
+        if (outcome is RestoreNeedsReload) {
+          await swapInRestoredDatabase(outcome.stagedFilePath);
         }
         emit(LoginSuccess());
       },

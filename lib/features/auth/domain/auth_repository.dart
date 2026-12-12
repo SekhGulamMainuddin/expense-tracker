@@ -7,5 +7,8 @@ abstract interface class AuthRepository {
   ResultVoid requestDrivePermission();
   Future<bool> isDrivePermissionGranted();
   Future<String?> getDriveAccessToken();
+
+  /// Email of the signed-in Google account, or `null` when signed out.
+  String? get currentUserEmail;
   Stream<User?> get authStateChanges;
 }

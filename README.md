@@ -38,8 +38,9 @@ An offline-first personal expense tracker for Android and iOS. Your data lives i
 - Every expense is stored normalized to a single base, so switching display currency never rewrites your history.
 
 ### Backup and account control
-- **Google Drive backup** — the SQLite file is uploaded to Drive's `appDataFolder`, a private per-app area that other apps and the Drive UI cannot see. Backup runs automatically when the app goes to the background, and on demand from Profile.
-- **Restore** — pulls the backup back down and reloads the app against it.
+- **Incremental Google Drive backup** — stored in Drive's `appDataFolder`, a private per-app area that other apps and the Drive UI cannot see. The first backup uploads one compressed snapshot of the database; after that, each backup uploads only the rows that changed (typically well under 1 KB for a day's expenses), and nothing at all if nothing changed. Once the small change files add up, they are folded into a fresh snapshot automatically.
+- **Scheduled like WhatsApp** — choose daily, weekly, monthly, or manual-only in Profile. A background job (Android WorkManager; iOS background refresh, which iOS schedules at its own discretion) runs it even when the app is closed. Profile shows the last backup time, size on Drive, and changes not yet backed up, with a *Back up* button.
+- **Restore** — a new phone downloads the snapshot plus change files; a phone that already has the backup downloads only what it is missing. The restore is assembled in a separate file and swapped in only once complete, so a dropped connection never leaves you with half your data.
 - **Delete account** — removes the Drive backup, wipes the local database, and signs you out.
 
 > **On privacy:** the backup is not end-to-end encrypted. It is protected by your Google account and by Drive's app-private storage — Google can technically access it, as with any unencrypted Drive content. If you want zero-knowledge backup, don't connect Drive; the app is fully functional offline without it.

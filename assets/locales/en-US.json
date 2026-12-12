@@ -133,5 +133,43 @@
     "filter_7_days": "Last 7 Days",
     "filter_30_days": "Last 30 Days",
     "filter_custom": "Custom Range"
+  },
+  "backup": {
+    "title": "Backup",
+    "connected": "Connected",
+    "not_connected": "Not Connected",
+    "enable_now": "Enable Now",
+    "drive_connected_body": "Your expenses are backed up to a private folder in your Google Drive. Only what changed since the last backup is uploaded.",
+    "drive_disconnected_body": "Enable Google Drive backup so you never lose your records, even if you change or lose your phone.",
+    "last_backup": "Last backup",
+    "never": "Never",
+    "size_on_drive": "Size on Drive",
+    "last_upload": "Last upload",
+    "nothing_changed": "Nothing changed",
+    "not_backed_up": "Not backed up yet",
+    "changes": {
+      "one": "{} change",
+      "other": "{} changes"
+    },
+    "frequency_label": "Back up to Google Drive",
+    "frequency": {
+      "daily": "Daily",
+      "weekly": "Weekly",
+      "monthly": "Monthly",
+      "manual": "Only when I tap \"Back up\""
+    },
+    "footnote": "Backups run in the background, even when the app is closed. Only the changes since the last backup are uploaded, usually a few KB.",
+    "back_up_now": "Back up",
+    "backing_up": "Backing up…",
+    "restore": "Restore",
+    "restoring": "Restoring…",
+    "restore_confirm_title": "Restore from Google Drive?",
+    "restore_confirm_body": "Your data on this phone will be brought up to date with the backup. If this phone has data from a different backup, it will be replaced.",
+    "done": "Backed up ({size} uploaded)",
+    "nothing_new": "Backed up. Nothing new to upload.",
+    "already_running": "A backup is already running.",
+    "already_up_to_date": "This phone is already up to date with the backup.",
+    "restored_changes": "Restored the latest changes ({size} downloaded).",
+    "no_backup_found": "No backup found on Google Drive."
   }
 }

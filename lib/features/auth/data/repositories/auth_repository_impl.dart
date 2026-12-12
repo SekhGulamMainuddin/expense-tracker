@@ -15,7 +15,10 @@ class AuthRepositoryImpl implements AuthRepository {
   final GoogleSignIn _googleSignIn;
   GoogleSignInAccount? _googleAccount;
 
-  static const _driveScope = 'https://www.googleapis.com/auth/drive.appdata';
+  static const driveScope = 'https://www.googleapis.com/auth/drive.appdata';
+
+  @override
+  String? get currentUserEmail => _firebaseAuth.currentUser?.email;
 
   @override
   Stream<User?> get authStateChanges => _firebaseAuth.authStateChanges();
@@ -63,7 +66,7 @@ class AuthRepositoryImpl implements AuthRepository {
       }
 
       final existing = await account.authorizationClient.authorizationForScopes(
-        [_driveScope],
+        [driveScope],
       );
 
       if (existing != null && existing.accessToken.isNotEmpty) {
@@ -71,7 +74,7 @@ class AuthRepositoryImpl implements AuthRepository {
       }
 
       final result = await account.authorizationClient.authorizeScopes([
-        _driveScope,
+        driveScope,
       ]);
 
       if (result.accessToken.isNotEmpty) {
@@ -90,7 +93,7 @@ class AuthRepositoryImpl implements AuthRepository {
     if (account == null) return false;
 
     final authz = await account.authorizationClient.authorizationForScopes([
-      _driveScope,
+      driveScope,
     ]);
 
     return authz != null && authz.accessToken.isNotEmpty;
@@ -102,7 +105,7 @@ class AuthRepositoryImpl implements AuthRepository {
     if (account == null) return null;
 
     final authz = await account.authorizationClient.authorizationForScopes([
-      _driveScope,
+      driveScope,
     ]);
 
     return authz?.accessToken;

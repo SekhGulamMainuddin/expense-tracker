@@ -53,13 +53,13 @@ class DriveIntegrationCard extends StatelessWidget {
                   SizedBox(height: 16.h),
                   AppTextBodyMd(
                     isConnected
-                        ? 'Your financial documents and ledger exports are automatically synchronized with your Cloud Storage.'
-                        : 'Enable Google Drive backup to securely sync your data across devices and never lose your records.',
+                        ? 'backup.drive_connected_body'
+                        : 'backup.drive_disconnected_body',
                     height: 1.5,
                     color: cs.onSurfaceVariant,
                   ),
                   SizedBox(height: 20.h),
-                  _statusRow(context, state, isConnected),
+                  _statusRow(context, isConnected),
                 ],
               ),
             ],
@@ -96,65 +96,25 @@ class DriveIntegrationCard extends StatelessWidget {
     );
   }
 
-  Widget _statusRow(BuildContext context, ProfileState state, bool isConnected) {
+  Widget _statusRow(BuildContext context, bool isConnected) {
     final cs = context.theme.colorScheme;
-    final isSyncing = state is ProfileLoaded && state.isSyncing;
 
     return Row(
       children: [
-        if (isConnected)
-          Container(
-            padding: EdgeInsets.symmetric(horizontal: 12.w, vertical: 6.h),
-            decoration: BoxDecoration(
-              color: cs.secondaryContainer.withValues(alpha: 0.55),
-              borderRadius: BorderRadius.circular(9999),
-            ),
-            child: AppTextLabelSm(
-              isSyncing ? 'Active Sync' : 'Sync Paused',
-              color: cs.onSecondaryContainer,
-            ),
-          )
-        else
-          Container(
-            padding: EdgeInsets.symmetric(horizontal: 12.w, vertical: 6.h),
-            decoration: BoxDecoration(
-              color: cs.errorContainer.withValues(alpha: 0.55),
-              borderRadius: BorderRadius.circular(9999),
-            ),
-            child: AppTextLabelSm(
-              'Not Connected',
-              color: cs.onErrorContainer,
-            ),
+        Container(
+          padding: EdgeInsets.symmetric(horizontal: 12.w, vertical: 6.h),
+          decoration: BoxDecoration(
+            color: isConnected
+                ? cs.secondaryContainer.withValues(alpha: 0.55)
+                : cs.errorContainer.withValues(alpha: 0.55),
+            borderRadius: BorderRadius.circular(9999),
           ),
+          child: AppTextLabelSm(
+            isConnected ? 'backup.connected' : 'backup.not_connected',
+            color: isConnected ? cs.onSecondaryContainer : cs.onErrorContainer,
+          ),
+        ),
         const Spacer(),
-        if (isConnected && !isSyncing)
-          Row(
-            children: [
-              TextButton.icon(
-                onPressed: () => getIt<ProfileCubit>().syncData(),
-                icon: Icon(Icons.upload, size: 16.r, color: cs.primary),
-                label: AppTextLabelMd(
-                  'Backup',
-                  color: cs.primary,
-                ),
-              ),
-              SizedBox(width: 8.w),
-              TextButton.icon(
-                onPressed: () => getIt<ProfileCubit>().restoreData(),
-                icon: Icon(Icons.download, size: 16.r, color: cs.primary),
-                label: AppTextLabelMd(
-                  'Restore',
-                  color: cs.primary,
-                ),
-              ),
-            ],
-          ),
-        if (isSyncing)
-          SizedBox(
-            height: 16.h,
-            width: 16.w,
-            child: CircularProgressIndicator(strokeWidth: 2, color: cs.primary),
-          ),
         if (!isConnected)
           TextButton(
             onPressed: () {
@@ -163,7 +123,7 @@ class DriveIntegrationCard extends StatelessWidget {
               );
             },
             child: AppTextLabelMd(
-              'Enable Now',
+              'backup.enable_now',
               color: cs.primary,
             ),
           ),

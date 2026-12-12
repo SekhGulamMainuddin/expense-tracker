@@ -6,6 +6,24 @@ import '../models/drive_models.dart';
 class DriveRemoteDataSource {
   DriveRemoteDataSource(this._dio);
 
+  /// A Dio that attaches a fresh Drive access token to every request. Shared
+  /// by the app and the background backup job, which get tokens differently.
+  static Dio createDio(Future<String?> Function() accessToken) {
+    final dio = Dio(BaseOptions(baseUrl: _driveBaseUrl));
+    dio.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (options, handler) async {
+          final token = await accessToken();
+          if (token != null) {
+            options.headers['Authorization'] = 'Bearer $token';
+          }
+          return handler.next(options);
+        },
+      ),
+    );
+    return dio;
+  }
+
   final Dio _dio;
 
   static const _driveBaseUrl = 'https://www.googleapis.com/drive/v3';
