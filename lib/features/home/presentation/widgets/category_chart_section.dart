@@ -72,6 +72,10 @@ class _CategoryChartSectionState extends State<CategoryChartSection> {
                 currentRange: currentTimeRange,
                 onChanged: _cubit.changeTimeRange,
               ),
+              if (currentTimeRange == TimeRange.weekly) ...[
+                SizedBox(height: 8.h),
+                AppTextLabelSm('home.week_range_hint', color: cs.onSurfaceVariant),
+              ],
               SizedBox(height: 16.h),
               Stack(
                 children: [

@@ -31,6 +31,7 @@ class SummaryCardsRow extends StatelessWidget {
             snapshot.weeklySpent,
             snapshot.weeklyLimit,
             context.theme.colorScheme.tertiary,
+            hint: 'home.week_since_monday',
           ),
           SizedBox(width: 12.w),
           _summaryItem(
@@ -52,8 +53,9 @@ class SummaryCardsRow extends StatelessWidget {
     String currencySymbol,
     double spent,
     double limit,
-    Color accent,
-  ) {
+    Color accent, {
+    String? hint,
+  }) {
     final cs = context.theme.colorScheme;
     final percent = limit <= 0 ? 0.0 : (spent / limit).clamp(0.0, 999.0);
     final isHealthy = spent <= limit || limit <= 0;
@@ -73,6 +75,7 @@ class SummaryCardsRow extends StatelessWidget {
               uppercase: true,
               color: cs.onSurfaceVariant,
             ),
+            if (hint != null) AppTextLabelSm(hint, color: cs.onSurfaceVariant),
             SizedBox(height: 6.h),
             AppTextTitleMd(
               '$currencySymbol${spent.toStringAsFixed(0)}',

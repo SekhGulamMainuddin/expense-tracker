@@ -49,7 +49,9 @@
     "no_spending": "No spending yet",
     "no_spending_desc": "Add your first expense to see category breakdowns here.",
     "no_transactions": "No transactions yet",
-    "no_transactions_desc": "Your latest expenses will appear here after you add them."
+    "no_transactions_desc": "Your latest expenses will appear here after you add them.",
+    "week_since_monday": "Since Monday",
+    "week_range_hint": "This week so far, Monday to today"
   },
   "settings": {
     "title": "Settings",
