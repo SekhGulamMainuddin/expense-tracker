@@ -1,6 +1,7 @@
 import 'package:expense_tracker/core/error/result.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:google_sign_in/google_sign_in.dart';
+import 'package:google_sign_in_platform_interface/google_sign_in_platform_interface.dart';
 
 import '../../domain/auth_repository.dart';
 
@@ -13,7 +14,6 @@ class AuthRepositoryImpl implements AuthRepository {
 
   final FirebaseAuth _firebaseAuth;
   final GoogleSignIn _googleSignIn;
-  GoogleSignInAccount? _googleAccount;
 
   static const driveScope = 'https://www.googleapis.com/auth/drive.appdata';
   static const sheetsScope = 'https://www.googleapis.com/auth/spreadsheets';
@@ -24,24 +24,33 @@ class AuthRepositoryImpl implements AuthRepository {
   @override
   Stream<User?> get authStateChanges => _firebaseAuth.authStateChanges();
 
-  /// Restore the cached Google account silently on app start so scope lookups
-  /// work after a process restart.
-  Future<GoogleSignInAccount?> _ensureAccount() async {
-    if (_googleAccount != null) return _googleAccount;
-    if (_firebaseAuth.currentUser == null) return null;
-    try {
-      _googleAccount = await _googleSignIn.attemptLightweightAuthentication();
-    } catch (_) {
-      _googleAccount = null;
-    }
-    return _googleAccount;
+  /// Asks the platform for a token for [scope] on the signed-in account,
+  /// named by its email. Unlike `attemptLightweightAuthentication`, this
+  /// needs no account object, so on Android it never shows Credential
+  /// Manager's "Signing you in as …" sheet on every app start. With
+  /// [prompt] it shows the consent screen when the scope is not granted yet.
+  Future<String?> _authorize(String scope, {required bool prompt}) async {
+    final email = _firebaseAuth.currentUser?.email;
+    if (email == null) return null;
+    final tokens = await GoogleSignInPlatform.instance.clientAuthorizationTokensForScopes(
+      ClientAuthorizationTokensForScopesParameters(
+        request: AuthorizationRequestDetails(
+          scopes: [scope],
+          userId: null,
+          email: email,
+          promptIfUnauthorized: prompt,
+        ),
+      ),
+    );
+    final token = tokens?.accessToken;
+    return (token == null || token.isEmpty) ? null : token;
   }
 
   @override
   ResultFuture<UserCredential> signInWithGoogle() async {
     try {
-      _googleAccount = await _googleSignIn.authenticate();
-      final auth = _googleAccount!.authentication;
+      final account = await _googleSignIn.authenticate();
+      final auth = account.authentication;
 
       final AuthCredential credential = GoogleAuthProvider.credential(
         idToken: auth.idToken,
@@ -69,63 +78,33 @@ class AuthRepositoryImpl implements AuthRepository {
 
   ResultVoid _requestScope(String scope) async {
     try {
-      final account = await _ensureAccount();
-      if (account == null) {
+      if (_firebaseAuth.currentUser?.email == null) {
         return Error(AuthFailure('Not signed in with Google'));
       }
-
-      final existing = await account.authorizationClient.authorizationForScopes(
-        [scope],
-      );
-
-      if (existing != null && existing.accessToken.isNotEmpty) {
-        return const Success(null);
-      }
-
-      final result = await account.authorizationClient.authorizeScopes([
-        scope,
-      ]);
-
-      if (result.accessToken.isNotEmpty) {
-        return const Success(null);
-      } else {
-        return Error(AuthFailure('Permission denied'));
-      }
+      final token = await _authorize(scope, prompt: true);
+      return token != null ? const Success(null) : Error(AuthFailure('Permission denied'));
     } catch (e) {
       return Error(UnexpectedFailure(e.toString()));
     }
   }
 
   @override
-  Future<bool> isDrivePermissionGranted() async {
-    final account = await _ensureAccount();
-    if (account == null) return false;
-
-    final authz = await account.authorizationClient.authorizationForScopes([
-      driveScope,
-    ]);
-
-    return authz != null && authz.accessToken.isNotEmpty;
-  }
+  Future<bool> isDrivePermissionGranted() async => await _tokenFor(driveScope) != null;
 
   @override
   Future<String?> getDriveAccessToken() => _tokenFor(driveScope);
 
   Future<String?> _tokenFor(String scope) async {
-    final account = await _ensureAccount();
-    if (account == null) return null;
-
-    final authz = await account.authorizationClient.authorizationForScopes([
-      scope,
-    ]);
-
-    return authz?.accessToken;
+    try {
+      return await _authorize(scope, prompt: false);
+    } catch (_) {
+      return null;
+    }
   }
 
   @override
   ResultVoid signOut() async {
     try {
-      _googleAccount = null;
       await Future.wait([_firebaseAuth.signOut(), _googleSignIn.disconnect()]);
       return const Success(null);
     } catch (e) {

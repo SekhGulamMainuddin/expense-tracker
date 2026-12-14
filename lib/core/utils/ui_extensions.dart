@@ -21,14 +21,24 @@ extension BuildContextUiExtensions on BuildContext {
     );
   }
 
+  /// A Flushbar is a route, not an overlay. Pushing it straight away and then
+  /// popping the screen in the same callback ("show, then pop") pops the
+  /// wrong route and leaves the Navigator locked, which crashes the next
+  /// build. So it is pushed after this frame, on the root navigator, which
+  /// outlives the screen that asked for it.
   void showAppSnackBar(String text) {
-    Flushbar(
+    final flushbar = Flushbar(
       message: text.tr(),
       duration: const Duration(seconds: 2),
       margin: const EdgeInsets.all(16),
       borderRadius: BorderRadius.circular(8),
       flushbarPosition: FlushbarPosition.TOP,
-    ).show(this);
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final host = AppRouter.parentNavigatorKey.currentContext;
+      if (host != null && host.mounted) flushbar.show(host);
+    });
+    WidgetsBinding.instance.scheduleFrame(); // in case nothing else is redrawing
   }
 
   void showAppAlertDialog({

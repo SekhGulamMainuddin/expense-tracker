@@ -88,6 +88,11 @@ class SheetSyncRepositoryImpl implements SheetSyncRepository {
   // Import
   // ---------------------------------------------------------------------------
 
+  /// Row tags this app owns: ids it has a link for. Any other tag is stale,
+  /// left by an earlier install whose data is gone (reinstalled or wiped
+  /// without restoring a backup), and its row imports like an untagged one.
+  Future<Set<String>> _ownedTags() async => {for (final id in (await _local.allLinks()).keys) '$id'};
+
   @override
   ResultFuture<ImportPreview> previewImport() => _guard(() async {
         final connection = await _requireConnection();
@@ -97,13 +102,14 @@ class SheetSyncRepositoryImpl implements SheetSyncRepository {
         final categories = await _local.categories();
         final rules = await _local.rules();
         final unlinked = await _local.unlinkedByFingerprint();
+        final owned = await _ownedTags();
         final groups = <String, ({String example, int count, double total})>{};
         final unreadable = <UnreadableRow>[];
         var readable = 0;
         var matched = 0;
 
         for (final tab in session.yearTabs) {
-          for (final item in session.parsed(tab.title).items.where((i) => i.tag == null)) {
+          for (final item in session.parsed(tab.title).items.where((i) => !owned.contains(i.tag))) {
             if (!item.readable) {
               unreadable.add(UnreadableRow(tab: tab.title, row: item.row + 1, text: item.rawText, reason: item.problem!));
               continue;
@@ -150,14 +156,18 @@ class SheetSyncRepositoryImpl implements SheetSyncRepository {
         final fallback = fallbackCategoryId ?? await _local.ensureUncategorized();
         final suggester = CategorySuggester(await _local.categories(), await _local.rules());
         final unlinked = await _local.unlinkedByFingerprint();
+        // Read before step 1 creates links: new ids can equal stale ones.
+        final owned = await _ownedTags();
 
         // 1. Create (or match) the expenses and their links, unconfirmed
         //    until the sheet holds their tags.
         final tagsByTab = <GridTab, List<TagRow>>{};
+        final staleTags = <UntagExpense>[];
         await _local.fromSheet(() async {
           for (final tab in session.yearTabs) {
             final grid = session.book.byTitle(tab.title)!;
-            for (final item in session.parsed(tab.title).items.where((i) => i.tag == null && i.readable)) {
+            for (final item in session.parsed(tab.title).items.where((i) => !owned.contains(i.tag) && i.readable)) {
+              if (item.tag case final stale?) staleTags.add(UntagExpense(grid.sheetId, stale));
               final fp = item.fingerprint!;
               final matches = unlinked[fp];
               final id = matches != null && matches.isNotEmpty
@@ -174,7 +184,14 @@ class SheetSyncRepositoryImpl implements SheetSyncRepository {
           }
         });
 
-        // 2. Tag the rows in batches, confirming each batch that lands. If a
+        // 2. Remove stale tags first, all of them: a stale id can equal a
+        //    new one, and removing it after the new tag landed would remove
+        //    that too.
+        for (var i = 0; i < staleTags.length; i += tagBatchSize) {
+          await session.apply(staleTags.sublist(i, min(i + tagBatchSize, staleTags.length)));
+        }
+
+        // 3. Tag the rows in batches, confirming each batch that lands. If a
         //    batch fails, the next sync finds the rows by content and
         //    finishes the job (see [_reconcileUnconfirmed]).
         var imported = 0;

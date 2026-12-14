@@ -39,28 +39,24 @@ class LoginCubit extends Cubit<LoginState> {
 
   Future<void> _restoreBackup() async {
     emit(LoginSyncing());
-    // Before the restore, so a restored database inherits the account and
-    // the background job can back it up.
-    final email = _authRepository.currentUserEmail;
-    if (email != null) {
-      await _backupRepository.enableAutoBackup(accountEmail: email);
-    }
 
     // Downloads only what this device is missing: nothing on a re-login to
-    // an up-to-date phone, the snapshot plus deltas on a new one.
+    // an up-to-date phone, the snapshot plus deltas on a new one. Errors
+    // (e.g. no connection) still let the user in.
     final result = await _backupRepository.restore();
+    final outcome = result.dataOrNull;
+    if (outcome is RestoreNeedsReload) {
+      await swapInRestoredDatabase(outcome.stagedFilePath);
+    }
 
-    await result.fold(
-      (outcome) async {
-        if (outcome is RestoreNeedsReload) {
-          await swapInRestoredDatabase(outcome.stagedFilePath);
-        }
-        emit(LoginSuccess());
-      },
-      (_) async {
-        // Even if download fails (e.g., no connection), let the user log in.
-        emit(LoginSuccess());
-      },
-    );
+    // Only after the restore, against the database that is now live (a swap
+    // replaces every singleton, this cubit's repository included). Scheduled
+    // earlier, the job could run on a new phone's still-empty database, see
+    // a backup from "another phone", and replace it with an empty snapshot.
+    final email = _authRepository.currentUserEmail;
+    if (email != null) {
+      await getIt<BackupRepository>().enableAutoBackup(accountEmail: email);
+    }
+    emit(LoginSuccess());
   }
 }

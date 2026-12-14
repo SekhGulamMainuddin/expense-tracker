@@ -144,6 +144,29 @@ void main() {
       expect(tab2026().rowTags.containsValue('$existing'), isTrue);
     });
 
+    test('after the app data is wiped, a new import takes over the old tags', () async {
+      await connectAndImport();
+      final oldTags = Map.of(tab2026().rowTags);
+
+      // Same sheet, fresh install with no restore: no links, ids restart.
+      await db.close();
+      db = AppDatabase.forTesting(NativeDatabase.memory());
+      local = SheetSyncLocalDataSource(db);
+      food = await db.expenseDao.createCategory(title: 'Food & Drinks', icon: 'restaurant', color: 1);
+      repo = SheetSyncRepositoryImpl(local: local, gateway: sheets, clock: () => now);
+      ok(await repo.connect(sheetUrl));
+
+      final preview = ok<ImportPreview>(await repo.previewImport());
+      expect(preview.readableRows, 13, reason: 'stale tags do not hide rows');
+
+      expect(ok<int>(await repo.runImport(categoryByDescription: const {})), 13);
+      final links = await local.allLinks();
+      expect(links, hasLength(13));
+      expect(tab2026().rowTags.keys, unorderedEquals(oldTags.keys), reason: 'same rows, one tag each');
+      expect(tab2026().rowTags.values.toSet(), {for (final l in links.entries) if (l.value.tab == '2026 Expenditure') '${l.key}'});
+      expect(ok<SyncReport>(await repo.sync()).changes, 0);
+    });
+
     test('right after the import, a sync changes nothing', () async {
       await connectAndImport();
       final before = sheets.batches;

@@ -1,5 +1,7 @@
 import 'dart:ui';
 
+import 'package:flutter/foundation.dart';
+
 import 'package:expense_tracker/core/database/app_database.dart';
 import 'package:expense_tracker/features/profile/data/datasources/drive_remote_data_source.dart';
 import 'package:expense_tracker/features/sheet_sync/data/datasources/sheet_sync_local_data_source.dart';
@@ -39,6 +41,7 @@ void backupCallbackDispatcher() {
       // Changes the app could not send to the linked sheet (offline, app
       // closed right after an edit) and edits made in the sheet meanwhile.
       final sheetOk = await _syncSheet(db, email);
+      if (!sheetOk) debugPrint('[backup-worker] sheet sync failed');
 
       final token = BackgroundGoogleToken(email, AuthRepositoryImpl.driveScope);
       // No token means Drive access was revoked or needs a prompt: retrying
@@ -60,8 +63,12 @@ void backupCallbackDispatcher() {
       final result = await repository.backUpIfDue();
       // `false` asks Android's WorkManager to retry with backoff, which
       // suits the failures left here: network drops and Drive hiccups.
-      return result.fold((_) => sheetOk, (_) => false);
-    } catch (_) {
+      return result.fold((_) => sheetOk, (failure) {
+        debugPrint('[backup-worker] backup failed: ${failure.message}');
+        return false;
+      });
+    } catch (e, stack) {
+      debugPrint('[backup-worker] crashed: $e\n$stack');
       return false;
     } finally {
       await db.close();

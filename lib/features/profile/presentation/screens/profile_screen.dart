@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:expense_tracker/core/di/cubit_scope.dart';
 import 'package:expense_tracker/core/di/service_locator.dart';
+import 'package:expense_tracker/features/backup/domain/repositories/backup_repository.dart';
 import 'package:expense_tracker/features/backup/presentation/cubit/backup_cubit.dart';
 import 'package:expense_tracker/features/backup/presentation/widgets/backup_card.dart';
 import 'package:expense_tracker/features/sheet_sync/presentation/cubit/sheet_sync_cubit.dart';
@@ -115,6 +116,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   if(kDebugMode) ...[
                     _seedDataButton(context),
                     SizedBox(height: 16.h),
+                    _deleteDriveBackupButton(context),
+                    SizedBox(height: 16.h),
                   ],
                   _signOutButton(context),
                   SizedBox(height: 16.h),
@@ -200,6 +203,47 @@ class _ProfileScreenState extends State<ProfileScreen> {
           style: context.theme.textTheme.labelSmall!.copyWith(height: 1.45),
         ),
       ],
+    );
+  }
+
+  /// Debug only: wipes every backup file from Drive so a test can start from
+  /// a clean account. Same call account deletion makes.
+  Widget _deleteDriveBackupButton(BuildContext context) {
+    final cs = context.theme.colorScheme;
+    return OutlinedButton.icon(
+      onPressed: () async {
+        final confirmed = await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('Delete Drive backup?'),
+            content: const Text('Deletes every backup file this app stored in Google Drive.'),
+            actions: [
+              TextButton(onPressed: () => context.pop(false), child: const Text('Cancel')),
+              TextButton(onPressed: () => context.pop(true), child: const Text('Delete')),
+            ],
+          ),
+        );
+        if (confirmed != true) return;
+        final result = await getIt<BackupRepository>().deleteRemoteBackup();
+        final outcome = result.fold((_) => 'done', (f) => 'failed: ${f.message}');
+        debugPrint('[debug] delete Drive backup: $outcome');
+        if (!context.mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Drive backup $outcome')),
+        );
+      },
+      icon: Icon(Icons.cloud_off, size: 18.r),
+      label: AppTextBodyMd(
+        'Delete Drive Backup',
+        style: context.theme.textTheme.bodyMedium!.copyWith(fontWeight: FontWeight.w600),
+        color: cs.error,
+      ),
+      style: OutlinedButton.styleFrom(
+        foregroundColor: cs.error,
+        side: BorderSide(color: cs.error.withValues(alpha: 0.3)),
+        padding: EdgeInsets.symmetric(vertical: 16.h, horizontal: 32.w),
+        shape: RoundedRectangleBorder(borderRadius: AppRadii.full),
+      ),
     );
   }
 

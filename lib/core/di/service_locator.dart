@@ -235,10 +235,16 @@ Future<void> setupServiceLocator() async {
   );
 }
 
-/// Close all DB-backed cubits/singletons and rebuild the service locator.
-/// Use after a Drive restore or any operation that replaces the SQLite file
-/// so stale DAO references don't linger.
+/// Close all DB-backed cubits/singletons and rebuild the service locator,
+/// so stale DAO references don't linger (e.g. after account deletion).
 Future<void> resetServiceLocator() async {
+  await _tearDownServiceLocator();
+  await _startServiceLocator();
+}
+
+/// Closes every DB-backed cubit and the database, then empties the locator.
+/// Nothing holds the database file open afterwards.
+Future<void> _tearDownServiceLocator() async {
   // Close stream-holding cubits before wiping them.
   if (getIt.isRegistered<FinanceCubit>()) {
     await getIt<FinanceCubit>().close();
@@ -260,6 +266,9 @@ Future<void> resetServiceLocator() async {
   }
 
   await getIt.reset();
+}
+
+Future<void> _startServiceLocator() async {
   await setupServiceLocator();
   // Listens to the (new) database for changes to send to the sheet.
   getIt<SheetSyncCoordinator>().start();
@@ -268,9 +277,13 @@ Future<void> resetServiceLocator() async {
 /// Moves a restored database (see `RestoreNeedsReload`) over the live file
 /// and remounts the app against it.
 Future<void> swapInRestoredDatabase(String stagedFilePath) async {
-  // Closes every connection to the live file before it is replaced.
-  await resetServiceLocator();
+  // Close every connection to the live file, replace it, and only then
+  // rebuild: the rebuilt locator opens the database at once (the sheet
+  // coordinator starts listening), and a connection opened before the
+  // rename keeps pointing at the replaced file (SQLITE_READONLY_DBMOVED).
+  await _tearDownServiceLocator();
   await AppDatabase.replaceDatabaseFile(File(stagedFilePath));
+  await _startServiceLocator();
   // Force the widget tree to remount so all BlocBuilders re-resolve
   // getIt<...>() against the new singletons.
   Phoenix.rebirth();

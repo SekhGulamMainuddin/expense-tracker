@@ -1,4 +1,5 @@
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import 'package:http_parser/http_parser.dart';
 
 import '../models/drive_models.dart';
@@ -18,6 +19,13 @@ class DriveRemoteDataSource {
             options.headers['Authorization'] = 'Bearer $token';
           }
           return handler.next(options);
+        },
+        onError: (error, handler) {
+          if (kDebugMode) {
+            final r = error.requestOptions;
+            debugPrint('[drive] ${r.method} ${r.path} -> ${error.response?.statusCode}: ${error.response?.data}');
+          }
+          return handler.next(error);
         },
       ),
     );
