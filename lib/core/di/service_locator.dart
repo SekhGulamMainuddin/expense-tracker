@@ -38,6 +38,13 @@ import 'package:expense_tracker/features/sheet_sync/data/datasources/sheet_sync_
 import 'package:expense_tracker/features/sheet_sync/data/datasources/sheets_gateway.dart';
 import 'package:expense_tracker/features/sheet_sync/data/repositories/sheet_sync_repository_impl.dart';
 import 'package:expense_tracker/features/sheet_sync/domain/repositories/sheet_sync_repository.dart';
+import 'package:expense_tracker/core/ai/gemma_local_llm.dart';
+import 'package:expense_tracker/core/ai/local_llm.dart';
+import 'package:expense_tracker/core/ai/on_device_ai_cubit.dart';
+import 'package:expense_tracker/features/category_cleanup/data/assistant/cleanup_assistant_impl.dart';
+import 'package:expense_tracker/features/category_cleanup/data/datasources/category_cleanup_local_data_source.dart';
+import 'package:expense_tracker/features/category_cleanup/data/repositories/category_cleanup_repository_impl.dart';
+import 'package:expense_tracker/features/category_cleanup/domain/repositories/category_cleanup_repository.dart';
 import 'package:expense_tracker/features/sheet_sync/presentation/sheet_sync_coordinator.dart';
 import 'package:expense_tracker/features/interest/data/datasources/interest_local_data_source.dart';
 import 'package:expense_tracker/features/interest/data/datasources/interest_notifier.dart';
@@ -131,6 +138,17 @@ Future<void> setupServiceLocator() async {
   getIt.registerLazySingleton<SheetSyncRepository>(
     () => SheetSyncRepositoryImpl(local: getIt(), gateway: getIt()),
   );
+  // The same instance: fixing a sheet row takes the sheet sync's lock.
+  getIt.registerLazySingleton<UnreadableRowsRepository>(
+    () => getIt<SheetSyncRepository>() as SheetSyncRepositoryImpl,
+  );
+
+  // On-device AI (optional; the model is downloaded only when asked).
+  getIt.registerLazySingleton<LocalLlm>(GemmaLocalLlm.new, dispose: (llm) => llm.release());
+  getIt.registerLazySingleton<OnDeviceAiCubit>(() => OnDeviceAiCubit(getIt()));
+  getIt.registerLazySingleton<CategoryCleanupLocalDataSource>(() => CategoryCleanupLocalDataSource(getIt()));
+  getIt.registerLazySingleton<CategoryCleanupRepository>(() => CategoryCleanupRepositoryImpl(getIt()));
+  getIt.registerLazySingleton<CleanupAssistant>(() => CleanupAssistantImpl(getIt()));
 
   getIt.registerLazySingleton<SheetSyncCoordinator>(
     () => SheetSyncCoordinator(getIt()),

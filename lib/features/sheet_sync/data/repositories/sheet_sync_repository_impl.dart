@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:math';
 
 import 'package:expense_tracker/core/error/result.dart';
+import 'package:expense_tracker/features/category_cleanup/domain/entities/cleanup_entities.dart';
+import 'package:expense_tracker/features/category_cleanup/domain/repositories/category_cleanup_repository.dart';
 
 import '../../domain/entities/sheet_sync_entities.dart';
 import '../../domain/repositories/sheet_sync_repository.dart';
@@ -12,7 +14,7 @@ import '../sheet/expenditure_planner.dart';
 import '../sheet/grid_tab.dart';
 import '../sheet/sheet_text.dart';
 
-class SheetSyncRepositoryImpl implements SheetSyncRepository {
+class SheetSyncRepositoryImpl implements SheetSyncRepository, UnreadableRowsRepository {
   SheetSyncRepositoryImpl({
     required SheetSyncLocalDataSource local,
     required SheetsGateway gateway,
@@ -321,6 +323,7 @@ class SheetSyncRepositoryImpl implements SheetSyncRepository {
 
       // Rows the app does not know yet: typed into the sheet by hand, or
       // tagged with an id the app no longer has.
+      final ignored = await _local.ignoredRows();
       for (final title in session.readTitles) {
         for (final item in session.parsed(title).items) {
           final tagId = item.tag == null ? null : int.tryParse(item.tag!);
@@ -332,7 +335,7 @@ class SheetSyncRepositoryImpl implements SheetSyncRepository {
             continue;
           }
           if (!item.readable) {
-            if (item.tag == null && !item.isEmpty) {
+            if (item.tag == null && !item.isEmpty && !ignored.contains(_identity(session.parsed(title), item))) {
               report.skipped.add(UnreadableRow(tab: title, row: item.row + 1, text: item.rawText, reason: item.problem!).toString());
             }
             continue;
@@ -479,6 +482,108 @@ class SheetSyncRepositoryImpl implements SheetSyncRepository {
   ResultVoid dismissConflict(int conflictId) => _guard(() => _local.deleteConflict(conflictId));
 
   // ---------------------------------------------------------------------------
+  // Unreadable rows
+  // ---------------------------------------------------------------------------
+
+  @override
+  ResultFuture<List<UnreadableSheetRow>> rows() => _guard(() async {
+        final connection = await _requireConnection();
+        final session = await _Session.open(_gateway, connection.spreadsheetId);
+        await session.readAllYearTabs();
+        final owned = await _ownedTags();
+        final ignored = await _local.ignoredRows();
+        return [
+          for (final tab in session.yearTabs)
+            for (final row in _unreadableIn(session.parsed(tab.title)))
+              if (!owned.contains(row.tag) && !ignored.contains(row.row.identity)) row.row,
+        ];
+      });
+
+  @override
+  ResultVoid fix(UnreadableSheetRow row, RowFix fix) => _locked(() async {
+        final categoryId = fix.categoryId;
+        final description = fix.description.trim();
+        if (categoryId == null) throw StateError('Pick a category first.');
+        if (description.isEmpty || fix.amount <= 0) throw StateError('It needs a description and an amount.');
+
+        final connection = await _requireConnection();
+        final session = await _Session.open(_gateway, connection.spreadsheetId);
+        final tab = session.info.tab(row.tab);
+        if (tab == null) throw StateError('The tab "${row.tab}" is gone.');
+        await session.read(tab);
+        if (_find(session, row) == null) throw StateError('That row changed in the sheet. Reload and try again.');
+
+        // The corrected row goes in first and the old one comes out after,
+        // so a failure in between leaves a duplicate to notice, never a gap.
+        final planner = ExpenditurePlanner(monthColors: await session.monthColors());
+        final id = await _local.fromSheet(() => _local.insertFromSheet(
+              date: fix.date,
+              description: description,
+              amount: fix.amount,
+              categoryId: categoryId,
+            ));
+        final entry = SheetEntry(expenseId: '$id', date: fix.date, description: description, amount: fix.amount);
+        final target = SheetText.yearTabTitle(fix.date.year);
+        try {
+          await session.ensureYearTab(fix.date.year, planner, _newSheetId);
+          await session.apply(planner.insert(session.parsed(target), entry));
+        } catch (_) {
+          await _local.fromSheet(() => _local.deleteExpense(id));
+          rethrow;
+        }
+        await _local.upsertLink(id, tab: target, fingerprint: entry.fingerprint);
+
+        // Found again by content: the insert may have moved it down a row.
+        final old = _find(session, row);
+        if (old != null) await session.apply(planner.delete(old.parsed, old.item));
+      });
+
+  @override
+  ResultVoid ignore(UnreadableSheetRow row) => _guard(() => _local.ignoreRow(row.identity));
+
+  static Iterable<({UnreadableSheetRow row, String? tag})> _unreadableIn(ParsedTab parsed) sync* {
+    for (final month in parsed.months) {
+      for (final day in month.days) {
+        for (final item in day.items) {
+          if (item.readable || item.isEmpty) continue;
+          yield (
+            row: UnreadableSheetRow(
+              tab: parsed.grid.title,
+              gridRow: item.row,
+              year: parsed.year,
+              monthLabel: month.label,
+              month: month.month,
+              dayLabel: day.label,
+              rawText: item.rawText,
+              description: item.description,
+              amount: item.amount,
+              problem: item.problem!,
+              isTotalLine: item.isTotalLine,
+            ),
+            tag: item.tag,
+          );
+        }
+      }
+    }
+  }
+
+  static String _identity(ParsedTab parsed, ParsedItem item) => [
+        for (final r in _unreadableIn(parsed))
+          if (r.row.gridRow == item.row) r.row.identity,
+      ].firstOrNull ?? '';
+
+  /// [row] in the sheet as it is now: same tab, month, day and text, the
+  /// nearest one to where it was if the text repeats.
+  static ({ParsedTab parsed, ParsedItem item})? _find(_Session session, UnreadableSheetRow row) {
+    final parsed = session.parsed(row.tab);
+    final matches = _unreadableIn(parsed).where((r) => r.row.identity == row.identity).toList()
+      ..sort((a, b) => (a.row.gridRow - row.gridRow).abs().compareTo((b.row.gridRow - row.gridRow).abs()));
+    if (matches.isEmpty) return null;
+    final item = parsed.items.firstWhere((i) => i.row == matches.first.row.gridRow);
+    return (parsed: parsed, item: item);
+  }
+
+  // ---------------------------------------------------------------------------
 
   Future<SheetConnection> _requireConnection() async {
     final connection = await _local.getConnection();
@@ -502,6 +607,8 @@ class SheetSyncRepositoryImpl implements SheetSyncRepository {
       return Success(await body());
     } on SheetAccessException catch (e) {
       return Error(AuthFailure(e.message));
+    } on StateError catch (e) {
+      return Error(ServerFailure(e.message));
     } catch (e) {
       return Error(ServerFailure('$e'));
     }

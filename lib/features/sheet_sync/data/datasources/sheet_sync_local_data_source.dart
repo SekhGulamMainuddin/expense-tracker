@@ -24,6 +24,9 @@ class SheetSyncLocalDataSource {
   static const _titleKey = 'sheet.title';
   static const _importedKey = 'sheet.imported';
 
+  /// Unreadable rows the user chose to leave alone (see `UnreadableSheetRow.identity`).
+  static const _ignoredRowsKey = 'sheet.ignoredRows';
+
   // ...per-device sync state does not.
   static const _device = '${AppDatabase.deviceStateKeyPrefix}sheet.';
   static const _lastSyncKey = '${_device}lastSyncAt';
@@ -60,8 +63,14 @@ class SheetSyncLocalDataSource {
 
   Future<void> markImported() => _db.keyValueStoreDao.setValue(_importedKey, true);
 
+  Future<Set<String>> ignoredRows() async =>
+      ((await _db.keyValueStoreDao.getValue<List>(_ignoredRowsKey)) ?? const []).cast<String>().toSet();
+
+  Future<void> ignoreRow(String identity) async =>
+      _db.keyValueStoreDao.setValue(_ignoredRowsKey, [...await ignoredRows(), identity]..sort());
+
   Future<void> clearConnection() => _db.transaction(() async {
-        for (final key in [_idKey, _titleKey, _importedKey, _lastSyncKey, _lastErrorKey, _skippedKey, _lockKey]) {
+        for (final key in [_idKey, _titleKey, _importedKey, _ignoredRowsKey, _lastSyncKey, _lastErrorKey, _skippedKey, _lockKey]) {
           await _db.keyValueStoreDao.deleteKey(key);
         }
         await _db.delete(_db.sheetChanges).go();

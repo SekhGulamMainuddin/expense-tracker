@@ -1,6 +1,7 @@
 import 'package:expense_tracker/core/di/service_locator.dart';
 import 'package:expense_tracker/core/navigation/main_screen.dart';
 import 'package:expense_tracker/features/add_expense/presentation/screens/add_expense_screen.dart';
+import 'package:expense_tracker/features/category_cleanup/presentation/screens/category_cleanup_screen.dart';
 import 'package:expense_tracker/features/auth/presentation/screens/login_screen.dart';
 import 'package:expense_tracker/features/home/presentation/screens/home_screen.dart';
 import 'package:expense_tracker/features/profile/presentation/screens/profile_screen.dart';
@@ -96,6 +97,12 @@ final class AppRouter {
           path: SheetImportScreen.routeName,
           name: SheetImportScreen.routeName,
           builder: (context, state) => const SheetImportScreen(),
+        ),
+        GoRoute(
+          parentNavigatorKey: parentNavigatorKey,
+          path: CategoryCleanupScreen.routeName,
+          name: CategoryCleanupScreen.routeName,
+          builder: (context, state) => const CategoryCleanupScreen(),
         ),
         GoRoute(
           parentNavigatorKey: parentNavigatorKey,

@@ -57,6 +57,23 @@ android {
         }
     }
 
+    // flutter_gemma ships native libraries for features this app does not
+    // use; only LiteRT-LM (libLiteRtLm*, for the .litertlm Gemma 4 model)
+    // is needed. Dropping the rest keeps the download small.
+    packaging {
+        jniLibs {
+            excludes += listOf(
+                "lib/*/libqdrant_edge_ffi.so", // on-device vector store (RAG)
+                "lib/*/libmediapipe_tasks_vision_jni.so", // image input
+                "lib/*/libmediapipe_tasks_vision_image_generator_jni.so", // image generation
+                "lib/*/libimagegenerator_gpu.so", // image generation (GPU)
+                "lib/*/libllm_inference_engine_jni.so", // MediaPipe .task models
+                "lib/*/libQnn*.so", // Qualcomm NPU backend (never requested)
+                "lib/*/libVkLayer_khronos_validation.so", // Vulkan debug layer
+            )
+        }
+    }
+
     buildTypes {
         val signing = signingConfigs.getByName(if (hasAppKey) "app" else "debug")
         debug {

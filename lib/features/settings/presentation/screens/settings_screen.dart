@@ -10,6 +10,7 @@ import 'package:expense_tracker/features/settings/presentation/cubit/settings_st
 import 'package:expense_tracker/features/settings/presentation/widgets/budget_section.dart';
 import 'package:expense_tracker/features/settings/presentation/widgets/category_list.dart';
 import 'package:expense_tracker/features/settings/presentation/widgets/exchange_rate_row.dart';
+import 'package:expense_tracker/features/category_cleanup/presentation/screens/category_cleanup_screen.dart';
 import 'package:expense_tracker/features/settings/presentation/screens/category_editor_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -155,6 +156,19 @@ class SettingsScreen extends StatelessWidget {
                       _showDeleteCategoryDialog(context, settingsCubit, category);
                     }
                   },
+                ),
+                SizedBox(height: 12.h),
+                Card(
+                  elevation: 0,
+                  color: context.theme.colorScheme.surfaceContainer,
+                  child: ListTile(
+                    leading: const Icon(Icons.auto_fix_high),
+                    title: const AppTextBodyMd('cleanup.settings_entry'),
+                    subtitle: AppTextLabelMd('cleanup.settings_entry_desc',
+                        color: context.theme.colorScheme.onSurfaceVariant),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => context.push(CategoryCleanupScreen.routeName),
+                  ),
                 ),
                 SizedBox(height: 32.h),
                 _sectionTitle('settings.budget_limits'),

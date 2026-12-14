@@ -4,6 +4,7 @@ import 'package:expense_tracker/core/di/service_locator.dart';
 import 'package:expense_tracker/core/styles/app_texts.dart';
 import 'package:expense_tracker/core/utils/ui_extensions.dart';
 import 'package:expense_tracker/core/widgets/primary_button.dart';
+import 'package:expense_tracker/features/category_cleanup/presentation/screens/category_cleanup_screen.dart';
 import 'package:expense_tracker/features/sheet_sync/domain/entities/sheet_sync_entities.dart';
 import 'package:expense_tracker/features/sheet_sync/presentation/cubit/sheet_import_cubit.dart';
 import 'package:expense_tracker/features/sheet_sync/presentation/cubit/sheet_sync_cubit.dart';
@@ -56,7 +57,9 @@ class _SheetImportScreenState extends State<SheetImportScreen> {
           if (state is SheetImportDone) {
             context.showAppSnackBar('sheet.imported'.tr(namedArgs: {'count': '${state.count}'}));
             if (getIt.isRegistered<SheetSyncCubit>()) getIt<SheetSyncCubit>().load();
-            context.pop();
+            // On to the optional clean-up; its "Done" goes back where the
+            // import started.
+            context.pushReplacement(CategoryCleanupScreen.routeName);
           }
         },
         builder: (context, state) => switch (state) {

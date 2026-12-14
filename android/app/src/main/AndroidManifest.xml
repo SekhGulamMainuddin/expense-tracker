@@ -44,6 +44,11 @@
         </receiver>
         <!-- Handles the "Bank delayed" button without opening the app. -->
         <receiver android:exported="false" android:name="com.dexterous.flutterlocalnotifications.ActionBroadcastReceiver" />
+        <!-- On-device AI (flutter_gemma) runs on the GPU through OpenCL where the
+             phone has it; optional, so phones without it fall back to the CPU. -->
+        <uses-native-library android:name="libOpenCL.so" android:required="false"/>
+        <uses-native-library android:name="libOpenCL-car.so" android:required="false"/>
+        <uses-native-library android:name="libOpenCL-pixel.so" android:required="false"/>
     </application>
     <!-- Required to query activities that can process text, see:
          https://developer.android.com/training/package-visibility and

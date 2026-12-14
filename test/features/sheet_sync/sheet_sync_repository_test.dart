@@ -6,6 +6,8 @@ import 'package:expense_tracker/features/backup/data/datasources/backup_local_da
 import 'package:expense_tracker/features/backup/data/models/backup_manifest.dart';
 import 'package:expense_tracker/features/sheet_sync/data/datasources/sheet_sync_local_data_source.dart';
 import 'package:expense_tracker/features/sheet_sync/data/repositories/sheet_sync_repository_impl.dart';
+import 'package:expense_tracker/features/category_cleanup/domain/entities/cleanup_entities.dart';
+import 'package:expense_tracker/features/sheet_sync/data/sheet/expenditure_parser.dart';
 import 'package:expense_tracker/features/sheet_sync/data/sheet/grid_tab.dart';
 import 'package:expense_tracker/features/sheet_sync/domain/entities/sheet_sync_entities.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -470,6 +472,85 @@ void main() {
           .rows.where((r) => r.table == 'key_value_store').map((r) => r.key);
       expect(kvKeys, contains('sheet.spreadsheetId'));
       expect(kvKeys.where((k) => k.startsWith('device.')), isEmpty);
+    });
+  });
+
+  group('unreadable rows', () {
+    UnreadableSheetRow trip(List<UnreadableSheetRow> rows) => rows.singleWhere((r) => r.rawText == '1. Trip');
+
+    test('are listed with their month and day', () async {
+      await connectAndImport();
+
+      final row = trip(ok(await repo.rows()));
+
+      expect(row.tab, '2026 Expenditure');
+      expect(row.monthLabel, 'February');
+      expect(row.dayLabel, '10th - 12th February');
+      expect(row.amount, 5000);
+      expect(row.problem, contains('not a single day'));
+      expect(row.isTotalLine, isFalse);
+    });
+
+    test('a fix adds the expense, writes it in its day, and removes the old row', () async {
+      await connectAndImport();
+      final row = trip(ok(await repo.rows()));
+      Future<int> count() async => (await db.customSelect('SELECT COUNT(*) AS n FROM expenses').getSingle()).data['n'] as int;
+      final before = await count();
+
+      ok(await repo.fix(row, RowFix(date: DateTime(2026, 2, 10), description: 'Trip', amount: 5000, categoryId: travel)));
+
+      final tab = tab2026();
+      expectWellFormed(tab);
+      final parsed = const ExpenditureParser().parse(tab);
+      expect(parsed.items.where((i) => !i.readable && i.rawText == '1. Trip'), isEmpty, reason: 'old row gone');
+      final added = parsed.items.singleWhere((i) => i.readable && i.description == 'Trip');
+      expect(added.date, DateTime(2026, 2, 10));
+      expect(added.amount, 5000);
+
+      final id = int.parse(added.tag!);
+      expect((await expenseRow(id))['category_id'], travel);
+      expect(await count(), before + 1);
+      expect((await local.allLinks())[id]?.confirmed, isTrue);
+      expect(await local.countPending(), 0, reason: 'written by the fix itself, nothing left to send');
+      expect(ok<List<UnreadableSheetRow>>(await repo.rows()).where((r) => r.rawText == '1. Trip'), isEmpty);
+      expect(ok<SyncReport>(await repo.sync()).changes, 0);
+    });
+
+    test('a fix for a row that changed in the sheet writes nothing', () async {
+      await connectAndImport();
+      final row = trip(ok(await repo.rows()));
+      final batches = sheets.batches;
+
+      final stale = UnreadableSheetRow(
+        tab: row.tab, gridRow: row.gridRow, year: row.year, monthLabel: row.monthLabel, month: row.month,
+        dayLabel: row.dayLabel, rawText: '1. Something else', description: 'Something else', amount: row.amount,
+        problem: row.problem, isTotalLine: false,
+      );
+      final result =
+          await repo.fix(stale, RowFix(date: DateTime(2026, 2, 10), description: 'Trip', amount: 5000, categoryId: travel));
+
+      expect(result.failureOrNull?.message, contains('changed in the sheet'));
+      expect(sheets.batches, batches);
+    });
+
+    test('a fix needs a category', () async {
+      await connectAndImport();
+      final row = trip(ok(await repo.rows()));
+      final result =
+          await repo.fix(row, RowFix(date: DateTime(2026, 2, 10), description: 'Trip', amount: 5000, categoryId: null));
+      expect(result.failureOrNull?.message, contains('category'));
+    });
+
+    test('an ignored row is no longer listed or reported, and the sheet is untouched', () async {
+      await connectAndImport();
+      final row = trip(ok(await repo.rows()));
+      final batches = sheets.batches;
+
+      ok(await repo.ignore(row));
+
+      expect(ok<List<UnreadableSheetRow>>(await repo.rows()).where((r) => r.rawText == '1. Trip'), isEmpty);
+      expect(sheets.batches, batches);
+      expect(ok<SyncReport>(await repo.sync(fullScan: true)).skipped, isEmpty);
     });
   });
 
