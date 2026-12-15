@@ -51,18 +51,20 @@ class CleanupAssistantImpl implements CleanupAssistant {
     return answer.fold(
       (text) {
         final result = <MergeSuggestion>[];
-        final used = <int>{};
+        // Several categories may go into the same one, but no category may
+        // be both kept by one suggestion and removed by another.
+        final removed = <int>{};
+        final kept = <int>{};
         for (final item in _list(text)) {
           final into = _int(item['into']);
+          if (into == null || !byId.containsKey(into) || removed.contains(into)) continue;
           final from = [
             for (final f in (item['from'] is List ? item['from'] as List : const [])) ?_int(f),
-          ].where((id) => id != into && byId.containsKey(id) && !used.contains(id)).toSet().toList();
-          if (into == null || !byId.containsKey(into) || from.isEmpty || used.contains(into)) continue;
+          ].where((id) => id != into && byId.containsKey(id) && !removed.contains(id) && !kept.contains(id)).toSet().toList();
           // A category cannot be merged into its own subcategory.
-          if (from.contains(byId[into]!.parentId)) continue;
-          used
-            ..addAll(from)
-            ..add(into);
+          if (from.isEmpty || from.contains(byId[into]!.parentId)) continue;
+          removed.addAll(from);
+          kept.add(into);
           result.add(MergeSuggestion(fromIds: from, intoId: into, reason: _text(item['reason'])));
         }
         return Success(result);

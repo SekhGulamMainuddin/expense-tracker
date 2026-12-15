@@ -98,7 +98,9 @@ class UnreadableRowsCubit extends Cubit<UnreadableRowsState> {
   /// A starting point without any AI: the row's own text and amount, and
   /// the first day it mentions ("25th - 29th July" -> 25 July).
   static RowFix draftOf(UnreadableSheetRow row) {
-    final day = int.tryParse(RegExp(r'\d{1,2}').firstMatch(row.dayLabel)?.group(0) ?? '');
+    // A day number on its own ("25th", "25 - 29"): not digits inside a
+    // longer number such as a total typed into the date cell.
+    final day = int.tryParse(RegExp(r'(?<!\d)(\d{1,2})(?!\d)').firstMatch(row.dayLabel)?.group(1) ?? '');
     final month = row.month ?? 1;
     final candidate = DateTime(row.year, month, day ?? 1);
     return RowFix(
@@ -143,7 +145,7 @@ class UnreadableRowsCubit extends Cubit<UnreadableRowsState> {
     final result = await _rows.fix(row, draft);
     if (isClosed) return;
     result.fold(
-      (_) => emit(RowsNotice(data.copyWith(rows: data.rows.where((r) => r != row).toList()), 'cleanup.fixed')),
+      (_) => emit(RowsNotice(data.copyWith(rows: _without(data.rows, row)), 'cleanup.fixed')),
       (failure) => emit(RowsFailed(data, failure.message)),
     );
   }
@@ -154,8 +156,11 @@ class UnreadableRowsCubit extends Cubit<UnreadableRowsState> {
     final result = await _rows.ignore(row);
     if (isClosed) return;
     result.fold(
-      (_) => emit(RowsNotice(data.copyWith(rows: data.rows.where((r) => r != row).toList()), 'cleanup.ignored')),
+      (_) => emit(RowsNotice(data.copyWith(rows: _without(data.rows, row)), 'cleanup.ignored')),
       (failure) => emit(RowsFailed(data, failure.message)),
     );
   }
+
+  static List<UnreadableSheetRow> _without(List<UnreadableSheetRow> rows, UnreadableSheetRow row) =>
+      rows.where((r) => r.identity != row.identity).toList();
 }

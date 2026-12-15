@@ -8,6 +8,8 @@ import 'package:expense_tracker/features/sheet_sync/domain/repositories/sheet_sy
 import 'package:expense_tracker/features/sheet_sync/presentation/sheet_sync_coordinator.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../../helpers/fake_http.dart';
+
 class _CountingRepository implements SheetSyncRepository {
   final pending = StreamController<int>.broadcast();
   int syncs = 0;
@@ -81,6 +83,114 @@ void main() {
       expect(SheetEditJson.request(const AddTabCopy(6, newSheetId: 77, title: '2027 Expenditure', index: 4)), {
         'duplicateSheet': {'sourceSheetId': 6, 'newSheetId': 77, 'newSheetName': '2027 Expenditure', 'insertSheetIndex': 4},
       });
+    });
+  });
+
+  group('app sheet requests', () {
+    GoogleSheetsGateway gatewayFor(FakeHttp http) =>
+        GoogleSheetsGateway(GoogleSheetsGateway.createDio(() async => 'token')..httpClientAdapter = http);
+
+    test('a copy: create, copy each tab in order (source only read), rename, drop the placeholder', () async {
+      var nextCopy = 900;
+      final http = FakeHttp({
+        'POST /v4/spreadsheets': (_) => {
+              'spreadsheetId': 'new-id',
+              'sheets': [
+                {'properties': {'sheetId': 0, 'title': 'Sheet1'}},
+              ],
+            },
+        'POST /v4/spreadsheets/src/sheets/6:copyTo': (_) => {'sheetId': nextCopy++, 'title': 'Copy of 2026 Expenditure'},
+        'POST /v4/spreadsheets/src/sheets/5:copyTo': (_) => {'sheetId': nextCopy++, 'title': 'Copy of 2025 Expenditure'},
+        'POST /v4/spreadsheets/new-id:batchUpdate': (_) => {},
+      });
+
+      final id = await gatewayFor(http).copyToNewSpreadsheet(
+        fromSpreadsheetId: 'src',
+        tabs: const [
+          SheetTabInfo(sheetId: 6, title: '2026 Expenditure', index: 1, rowCount: 10),
+          SheetTabInfo(sheetId: 5, title: '2025 Expenditure', index: 0, rowCount: 10),
+        ],
+        title: 'Expenditure (Expense Tracker)',
+      );
+
+      expect(id, 'new-id');
+      expect(http.seen.map((r) => '${r.method} ${r.path}'), [
+        'POST /v4/spreadsheets',
+        'POST /v4/spreadsheets/src/sheets/5:copyTo',
+        'POST /v4/spreadsheets/src/sheets/6:copyTo',
+        'POST /v4/spreadsheets/new-id:batchUpdate',
+      ]);
+      expect(http.seen.first.body, {
+        'properties': {'title': 'Expenditure (Expense Tracker)'},
+      });
+      expect(http.seen[1].body, {'destinationSpreadsheetId': 'new-id'});
+      expect(http.seen.every((r) => !r.path.contains('/src:') && !r.path.endsWith('/src')), isTrue,
+          reason: 'nothing is written to the source spreadsheet');
+      final requests = (http.seen.last.body as Map)['requests'] as List;
+      expect(requests[0]['updateSheetProperties'], {
+        'properties': {'sheetId': 900, 'title': '2025 Expenditure'},
+        'fields': 'title',
+      });
+      expect(requests[1]['updateSheetProperties']['properties'], {'sheetId': 901, 'title': '2026 Expenditure'});
+      expect(requests.last, {
+        'deleteSheet': {'sheetId': 0},
+      });
+    });
+
+    test('a copy that is refused reports access, not a crash', () async {
+      final http = FakeHttp({'POST /v4/spreadsheets': (_) => const FakeStatus(403)});
+
+      expect(
+        gatewayFor(http).copyToNewSpreadsheet(fromSpreadsheetId: 'src', tabs: const [], title: 't'),
+        throwsA(isA<SheetAccessException>()),
+      );
+    });
+
+    test('removing every app tag is one spreadsheet-wide request by key', () {
+      expect(SheetEditJson.request(const UntagAll(6)), {
+        'deleteDeveloperMetadata': {
+          'dataFilter': {
+            'developerMetadataLookup': {'metadataKey': TagKeys.expenseId},
+          },
+        },
+      });
+    });
+
+    test('reading a tab includes the Category column (F)', () async {
+      final http = FakeHttp({
+        'GET /v4/spreadsheets/s1': (r) {
+          expect(r.uri.queryParameters['ranges'], "'2026 Expenditure'!A1:F");
+          return {
+            'sheets': [
+              {
+                'data': [
+                  {
+                    'startRow': 0,
+                    'rowData': [
+                      {'values': [{}, {}, {}, {}, {}, {'effectiveValue': {'stringValue': 'Category'}}]},
+                      {
+                        'values': [
+                          {'effectiveValue': {'stringValue': 'January'}},
+                          {'effectiveValue': {'stringValue': '1st January'}},
+                          {'effectiveValue': {'stringValue': '1. Lunch'}},
+                          {'effectiveValue': {'numberValue': 120}},
+                          {'effectiveValue': {'numberValue': 120}},
+                          {'effectiveValue': {'stringValue': 'Food › Lunch'}},
+                        ],
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          };
+        },
+      });
+
+      final tab = await gatewayFor(http)
+          .readTab('s1', const SheetTabInfo(sheetId: 6, title: '2026 Expenditure', index: 0, rowCount: 2));
+
+      expect(tab.text(1, 5), 'Food › Lunch');
     });
   });
 
