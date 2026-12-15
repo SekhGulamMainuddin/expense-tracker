@@ -172,6 +172,12 @@ class BackupLocalDataSource {
     await _db.delete(_db.syncChanges).go();
     await _db.delete(_db.sheetChanges).go();
     await _db.keyValueStoreDao.deleteKey(_lockKey);
+    // A snapshot is a copy of the whole file, so it also carries the other
+    // phone's per-device state (its device id, sheet sync times, locks).
+    // None of it describes this phone.
+    await (_db.delete(_db.keyValueStore)
+          ..where((r) => r.key.like('${AppDatabase.deviceStateKeyPrefix}%')))
+        .go();
   }
 
   // ---------------------------------------------------------------------------

@@ -24,8 +24,10 @@ class BackupRepositoryImpl implements BackupRepository {
     required Future<Directory> Function() tempDirectory,
     required Future<File> Function() restoreStagingFile,
     required AppDatabase Function(File file) openDatabase,
+    Future<bool> Function()? mayWrite,
     DateTime Function()? clock,
   })  : _local = local,
+        _mayWrite = mayWrite ?? _always,
         _remote = remote,
         _scheduler = scheduler,
         _schemaVersion = schemaVersion,
@@ -42,6 +44,12 @@ class BackupRepositoryImpl implements BackupRepository {
   final Future<File> Function() _restoreStagingFile;
   final AppDatabase Function(File file) _openDatabase;
   final DateTime Function() _now;
+
+  /// False once another phone has taken over the account: this phone must
+  /// never upload over the new phone's backup.
+  final Future<bool> Function() _mayWrite;
+
+  static Future<bool> _always() async => true;
 
   /// Fold the deltas into a fresh snapshot once there are this many...
   static const int maxDeltas = 30;
@@ -112,6 +120,7 @@ class BackupRepositoryImpl implements BackupRepository {
   ResultFuture<BackupOutcome> backUpNow() => _runLocked();
 
   ResultFuture<BackupOutcome> _runLocked() async {
+    if (!await _mayWrite()) return Success(BackupSkipped());
     final now = _now();
     if (!await _local.tryAcquireLock(now)) return Success(BackupSkipped());
     try {

@@ -1,3 +1,6 @@
+import 'package:expense_tracker/features/account/data/device_gate.dart';
+import 'package:expense_tracker/features/account/domain/repositories/account_repository.dart';
+import 'package:expense_tracker/features/account/presentation/device_watch.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
@@ -37,6 +40,8 @@ class _MainAppState extends State<MainApp> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && getIt.isRegistered<SheetSyncCoordinator>()) {
+      // Another phone may have signed in meanwhile.
+      DeviceWatch.onAppResumed();
       // Pick up edits made in the sheet while the app was away.
       getIt<SheetSyncCoordinator>().onAppResumed();
       // A new quarter may have started; settlements typed in the sheet.
@@ -47,6 +52,13 @@ class _MainAppState extends State<MainApp> with WidgetsBindingObserver {
       // covers the app being closed; this covers a due backup sooner.
       if (getIt.isRegistered<BackupRepository>()) {
         getIt<BackupRepository>().backUpIfDue();
+      }
+      // Sheets and categories in the account manifest; no network call
+      // unless they changed. Never from a phone that was replaced.
+      if (getIt.isRegistered<AccountRepository>()) {
+        getIt<DeviceGate>().mayWrite().then((ok) {
+          if (ok) getIt<AccountRepository>().publishIfChanged();
+        });
       }
     }
   }

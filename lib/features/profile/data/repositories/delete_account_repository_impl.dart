@@ -12,17 +12,20 @@ final class DeleteAccountRepositoryImpl implements DeleteAccountRepository {
     this._backupRepository,
     this._authRepository,
     this._interestNotifier, {
-    Future<void> Function()? resetServices,
-  }) : _resetServices = resetServices ?? resetServiceLocator;
+    Future<void> Function()? tearDownServices,
+    Future<void> Function()? startServices,
+  })  : _tearDownServices = tearDownServices ?? tearDownServiceLocator,
+        _startServices = startServices ?? startServiceLocator;
 
   final DeleteAccountLocalDataSource _localDataSource;
   final BackupRepository _backupRepository;
   final AuthRepository _authRepository;
   final InterestNotifier _interestNotifier;
 
-  /// Closes every cubit and the database, then rebuilds the locator.
-  /// Injectable so tests do not need Firebase.
-  final Future<void> Function() _resetServices;
+  /// Close every cubit and the database / rebuild the locator. Injectable
+  /// so tests do not need Firebase.
+  final Future<void> Function() _tearDownServices;
+  final Future<void> Function() _startServices;
 
   @override
   ResultVoid deleteAccount() async {
@@ -31,6 +34,20 @@ final class DeleteAccountRepositoryImpl implements DeleteAccountRepository {
       // Local cleanup still continues if Drive is unreachable.
       await _backupRepository.deleteRemoteBackup();
 
+      return await wipeThisDevice();
+    } catch (e) {
+      return Error(DatabaseFailure(e.toString()));
+    }
+  }
+
+  @override
+  ResultVoid wipeThisDevice() async {
+    try {
+      // The background job must not run against what is about to go.
+      try {
+        await _backupRepository.disableAutoBackup();
+      } catch (_) {}
+
       // Reminders are scheduled with the OS, outside the database, so wiping
       // the database alone would leave them firing daily for a quarter that
       // no longer exists. Best effort, like the Drive cleanup.
@@ -38,9 +55,12 @@ final class DeleteAccountRepositoryImpl implements DeleteAccountRepository {
         await _interestNotifier.replaceAll(const []);
       } catch (_) {}
 
-      // Close cubits + DB, then delete the file, then rebuild the locator.
-      await _resetServices();
+      // Close every connection, delete the file, and only then rebuild: the
+      // rebuilt services open the database straight away, and a connection
+      // opened before the delete would keep writing to the deleted file.
+      await _tearDownServices();
       await _localDataSource.deleteLocalDatabaseFile();
+      await _startServices();
 
       final signOutResult = await _authRepository.signOut();
       return signOutResult.fold(

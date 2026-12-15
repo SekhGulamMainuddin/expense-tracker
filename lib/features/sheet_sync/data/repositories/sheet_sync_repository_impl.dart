@@ -20,7 +20,9 @@ class SheetSyncRepositoryImpl implements SheetSyncRepository, UnreadableRowsRepo
     required SheetsGateway gateway,
     DateTime Function()? clock,
     Random? random,
+    Future<bool> Function()? mayWrite,
   })  : _local = local,
+        _mayWrite = mayWrite ?? _always,
         _gateway = gateway,
         _now = clock ?? DateTime.now,
         _random = random ?? Random.secure();
@@ -29,6 +31,11 @@ class SheetSyncRepositoryImpl implements SheetSyncRepository, UnreadableRowsRepo
   final SheetsGateway _gateway;
   final DateTime Function() _now;
   final Random _random;
+
+  /// False once another phone has taken over the account.
+  final Future<bool> Function() _mayWrite;
+
+  static Future<bool> _always() async => true;
 
   /// Tag writes per request during the import, well inside API limits.
   static const int tagBatchSize = 500;
@@ -592,6 +599,9 @@ class SheetSyncRepositoryImpl implements SheetSyncRepository, UnreadableRowsRepo
   }
 
   ResultFuture<T> _locked<T>(Future<T> Function() body) async {
+    if (!await _mayWrite()) {
+      return Error(const AuthFailure('You signed in on another phone, so this one no longer syncs.'));
+    }
     if (!await _local.tryAcquireLock(_now())) {
       return Error(const ServerFailure('A sheet sync is already running.'));
     }

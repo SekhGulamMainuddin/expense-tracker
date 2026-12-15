@@ -97,7 +97,7 @@ class FakeScheduler implements BackupScheduler {
 
 /// One phone: its database plus the repository wired to the shared drive.
 class Device {
-  Device(this.db, FakeDrive drive, this.dir, {required DateTime Function() clock})
+  Device(this.db, FakeDrive drive, this.dir, {required DateTime Function() clock, Future<bool> Function()? mayWrite})
       : local = BackupLocalDataSource(db),
         scheduler = FakeScheduler() {
     repo = BackupRepositoryImpl(
@@ -108,6 +108,7 @@ class Device {
       tempDirectory: () async => dir,
       restoreStagingFile: () async => File('${dir.path}/staged_${identityHashCode(this)}.sqlite'),
       openDatabase: AppDatabase.fromFile,
+      mayWrite: mayWrite,
       clock: clock,
     );
   }
@@ -145,10 +146,10 @@ void main() {
   late DateTime now;
   final opened = <AppDatabase>[];
 
-  Device newDevice({AppDatabase? db}) {
+  Device newDevice({AppDatabase? db, Future<bool> Function()? mayWrite}) {
     final database = db ?? AppDatabase.forTesting(NativeDatabase.memory());
     opened.add(database);
-    return Device(database, drive, dir, clock: () => now);
+    return Device(database, drive, dir, clock: () => now, mayWrite: mayWrite);
   }
 
   /// What the app does with a [RestoreNeedsReload]: open the staged file as
@@ -221,6 +222,18 @@ void main() {
       expect(drive.names, containsAll([BackupManifest.fileName]));
       expect(drive.names.where((n) => n.startsWith('snapshot_')), hasLength(1));
       expect(await phone.local.countPendingChanges(), 0);
+    });
+
+    test('a phone another phone has replaced uploads nothing, even on "Back up now"', () async {
+      final phone = newDevice(mayWrite: () async => false);
+      await phone.seedCategory();
+      await phone.addExpense(10);
+
+      final outcome = ok<BackupOutcome>(await phone.repo.backUpNow());
+
+      expect(outcome, isA<BackupSkipped>());
+      expect(drive.names, isEmpty);
+      expect(await phone.local.countPendingChanges(), greaterThan(0));
     });
 
     test('a later backup uploads only the changed rows, far less than a snapshot', () async {

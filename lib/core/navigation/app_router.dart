@@ -108,7 +108,8 @@ final class AppRouter {
           parentNavigatorKey: parentNavigatorKey,
           path: LoginScreen.routeName,
           name: LoginScreen.routeName,
-          builder: (context, state) => const LoginScreen(),
+          builder: (context, state) =>
+              LoginScreen(signedOutElsewhere: state.uri.queryParameters[LoginScreen.replacedParam] == '1'),
         ),
       ],
     );

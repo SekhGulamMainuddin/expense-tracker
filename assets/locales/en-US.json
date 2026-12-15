@@ -116,7 +116,8 @@
   "auth": {
     "syncing": "Syncing Cloud Backup...",
     "tagline": "Experience the next generation of financial intelligence and asset management.",
-    "google_signin": "Continue with Google"
+    "google_signin": "Continue with Google",
+    "signed_out_elsewhere": "You signed in on another phone, so this one was signed out and its data cleared. Your data is safe in your Google account."
   },
   "transactions": {
     "title": "Transactions",

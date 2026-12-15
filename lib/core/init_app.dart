@@ -9,6 +9,7 @@ import 'package:expense_tracker/core/navigation/app_router.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:workmanager/workmanager.dart';
+import 'package:expense_tracker/features/account/presentation/device_watch.dart';
 import 'package:expense_tracker/features/auth/domain/auth_repository.dart';
 import 'package:expense_tracker/features/backup/background/backup_worker.dart';
 import 'package:expense_tracker/features/backup/domain/repositories/backup_repository.dart';
@@ -36,6 +37,10 @@ Future<void> initApp() async {
 
   await setupServiceLocator();
   AppRouter.instance;
+
+  // One active phone per account: checked now, on resume, and when the
+  // internet comes back. Before any backup or sheet write below.
+  DeviceWatch.start();
 
   // Rates are only needed for display/normalization, so never block startup
   // on the network - the cached or fallback table is already usable.

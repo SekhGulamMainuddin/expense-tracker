@@ -39,6 +39,13 @@ import 'package:expense_tracker/features/sheet_sync/data/datasources/sheets_gate
 import 'package:expense_tracker/features/sheet_sync/data/repositories/sheet_sync_repository_impl.dart';
 import 'package:expense_tracker/features/sheet_sync/domain/repositories/sheet_sync_repository.dart';
 import 'package:expense_tracker/core/ai/gemma_local_llm.dart';
+import 'package:expense_tracker/features/account/data/datasources/account_local_data_source.dart';
+import 'package:expense_tracker/features/account/data/datasources/account_remote_data_source.dart';
+import 'package:expense_tracker/features/account/data/device_gate.dart';
+import 'package:expense_tracker/features/account/presentation/device_watch.dart';
+import 'package:expense_tracker/features/account/data/device_id_source.dart';
+import 'package:expense_tracker/features/account/data/repositories/account_repository_impl.dart';
+import 'package:expense_tracker/features/account/domain/repositories/account_repository.dart';
 import 'package:expense_tracker/core/ai/local_llm.dart';
 import 'package:expense_tracker/core/ai/on_device_ai_cubit.dart';
 import 'package:expense_tracker/features/category_cleanup/data/assistant/cleanup_assistant_impl.dart';
@@ -113,8 +120,19 @@ Future<void> setupServiceLocator() async {
     () => WorkmanagerBackupScheduler(),
   );
 
+  // Account manifest and single-device sign-in. Every Drive and sheet
+  // writer asks the gate first.
+  getIt.registerLazySingleton<AccountLocalDataSource>(() => AccountLocalDataSource(getIt()));
+  getIt.registerLazySingleton<AccountRemoteDataSource>(() => DriveAccountRemoteDataSource(getIt()));
+  getIt.registerLazySingleton<DeviceIdSource>(() => DeviceIdSource(getIt()));
+  getIt.registerLazySingleton<AccountRepository>(
+    () => AccountRepositoryImpl(local: getIt(), remote: getIt(), deviceId: getIt<DeviceIdSource>().id),
+  );
+  getIt.registerLazySingleton<DeviceGate>(() => DeviceGate(getIt()));
+
   getIt.registerLazySingleton<BackupRepository>(
     () => BackupRepositoryImpl(
+      mayWrite: getIt<DeviceGate>().mayWrite,
       local: getIt(),
       remote: getIt(),
       scheduler: getIt(),
@@ -136,7 +154,7 @@ Future<void> setupServiceLocator() async {
   );
 
   getIt.registerLazySingleton<SheetSyncRepository>(
-    () => SheetSyncRepositoryImpl(local: getIt(), gateway: getIt()),
+    () => SheetSyncRepositoryImpl(local: getIt(), gateway: getIt(), mayWrite: getIt<DeviceGate>().mayWrite),
   );
   // The same instance: fixing a sheet row takes the sheet sync's lock.
   getIt.registerLazySingleton<UnreadableRowsRepository>(
@@ -256,13 +274,13 @@ Future<void> setupServiceLocator() async {
 /// Close all DB-backed cubits/singletons and rebuild the service locator,
 /// so stale DAO references don't linger (e.g. after account deletion).
 Future<void> resetServiceLocator() async {
-  await _tearDownServiceLocator();
-  await _startServiceLocator();
+  await tearDownServiceLocator();
+  await startServiceLocator();
 }
 
 /// Closes every DB-backed cubit and the database, then empties the locator.
 /// Nothing holds the database file open afterwards.
-Future<void> _tearDownServiceLocator() async {
+Future<void> tearDownServiceLocator() async {
   // Close stream-holding cubits before wiping them.
   if (getIt.isRegistered<FinanceCubit>()) {
     await getIt<FinanceCubit>().close();
@@ -286,8 +304,10 @@ Future<void> _tearDownServiceLocator() async {
   await getIt.reset();
 }
 
-Future<void> _startServiceLocator() async {
+Future<void> startServiceLocator() async {
   await setupServiceLocator();
+  // The rebuilt locator has a new device gate to watch.
+  DeviceWatch.start();
   // Listens to the (new) database for changes to send to the sheet.
   getIt<SheetSyncCoordinator>().start();
 }
@@ -299,9 +319,9 @@ Future<void> swapInRestoredDatabase(String stagedFilePath) async {
   // rebuild: the rebuilt locator opens the database at once (the sheet
   // coordinator starts listening), and a connection opened before the
   // rename keeps pointing at the replaced file (SQLITE_READONLY_DBMOVED).
-  await _tearDownServiceLocator();
+  await tearDownServiceLocator();
   await AppDatabase.replaceDatabaseFile(File(stagedFilePath));
-  await _startServiceLocator();
+  await startServiceLocator();
   // Force the widget tree to remount so all BlocBuilders re-resolve
   // getIt<...>() against the new singletons.
   Phoenix.rebirth();

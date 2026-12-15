@@ -18,6 +18,12 @@ class _Backup implements BackupRepository {
   }
 
   @override
+  ResultVoid disableAutoBackup() async {
+    steps.add('stopJob');
+    return const Success(null);
+  }
+
+  @override
   dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
 }
 
@@ -64,7 +70,8 @@ void main() {
         _Backup(),
         _Auth(),
         notifier,
-        resetServices: () async => steps.add('reset'),
+        tearDownServices: () async => steps.add('tearDown'),
+        startServices: () async => steps.add('start'),
       );
 
   test('cancels interest reminders before wiping the database', () async {
@@ -74,13 +81,20 @@ void main() {
 
     expect(result.isSuccess, isTrue);
     expect(notifier.scheduled, isEmpty);
-    expect(steps, ['drive', 'reminders', 'reset', 'deleteDb', 'signOut']);
+    expect(steps, ['drive', 'stopJob', 'reminders', 'tearDown', 'deleteDb', 'start', 'signOut']);
+  });
+
+  test('wiping this phone leaves Drive alone, and rebuilds only after the file is gone', () async {
+    final result = await repo(_Notifier()).wipeThisDevice();
+
+    expect(result.isSuccess, isTrue);
+    expect(steps, ['stopJob', 'reminders', 'tearDown', 'deleteDb', 'start', 'signOut']);
   });
 
   test('a failure to cancel reminders does not stop the deletion', () async {
     final result = await repo(_Notifier(fail: true)).deleteAccount();
 
     expect(result.isSuccess, isTrue);
-    expect(steps, ['drive', 'reminders', 'reset', 'deleteDb', 'signOut']);
+    expect(steps, ['drive', 'stopJob', 'reminders', 'tearDown', 'deleteDb', 'start', 'signOut']);
   });
 }

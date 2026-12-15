@@ -16,7 +16,14 @@ import 'package:expense_tracker/core/di/service_locator.dart';
 class LoginScreen extends StatefulWidget {
   static const routeName = '/login';
 
-  const LoginScreen({super.key});
+  /// Query parameter set when another phone took over this account.
+  static const replacedParam = 'replaced';
+
+  const LoginScreen({super.key, this.signedOutElsewhere = false});
+
+  /// Explains why the user is here: their data was cleared on this phone
+  /// because they signed in on another one.
+  final bool signedOutElsewhere;
 
   @override
   State<LoginScreen> createState() => _LoginScreenState();
@@ -55,6 +62,28 @@ class _LoginScreenState extends State<LoginScreen> {
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
                       const _AppIdentitySection(),
+                      if (widget.signedOutElsewhere) ...[
+                        SizedBox(height: 24.h),
+                        Container(
+                          padding: EdgeInsets.all(14.r),
+                          decoration: BoxDecoration(
+                            color: context.theme.colorScheme.errorContainer,
+                            borderRadius: BorderRadius.circular(12.r),
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(Icons.phonelink_erase, color: context.theme.colorScheme.onErrorContainer),
+                              SizedBox(width: 12.w),
+                              Expanded(
+                                child: AppTextBodyMd(
+                                  'auth.signed_out_elsewhere',
+                                  color: context.theme.colorScheme.onErrorContainer,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
                       SizedBox(height: 48.h),
                       BlocBuilder<LoginCubit, LoginState>(
                         bloc: _loginCubit,

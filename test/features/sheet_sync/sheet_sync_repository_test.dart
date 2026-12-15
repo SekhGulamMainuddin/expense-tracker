@@ -475,6 +475,18 @@ void main() {
     });
   });
 
+  test('a phone another phone has replaced does not touch the sheet', () async {
+    await connectAndImport();
+    await addInApp(DateTime(2026, 12, 2), 'From the old phone', 10);
+    final batches = sheets.batches;
+    final replaced = SheetSyncRepositoryImpl(local: local, gateway: sheets, clock: () => now, mayWrite: () async => false);
+
+    final result = await replaced.sync();
+
+    expect(result.failureOrNull?.message, contains('another phone'));
+    expect(sheets.batches, batches);
+  });
+
   group('unreadable rows', () {
     UnreadableSheetRow trip(List<UnreadableSheetRow> rows) => rows.singleWhere((r) => r.rawText == '1. Trip');
 

@@ -1,5 +1,7 @@
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:expense_tracker/core/di/service_locator.dart';
+import 'package:expense_tracker/features/account/data/device_gate.dart';
+import 'package:expense_tracker/features/account/domain/repositories/account_repository.dart';
 import 'package:expense_tracker/features/auth/presentation/cubit/login_state.dart';
 import 'package:expense_tracker/features/backup/domain/entities/backup_status.dart';
 import 'package:expense_tracker/features/backup/domain/repositories/backup_repository.dart';
@@ -48,6 +50,13 @@ class LoginCubit extends Cubit<LoginState> {
     if (outcome is RestoreNeedsReload) {
       await swapInRestoredDatabase(outcome.stagedFilePath);
     }
+
+    // This phone becomes the account's only active one; any other phone
+    // signs itself out when it next checks. If there is no network now, the
+    // claim is retried before this phone ever compares itself with the
+    // manifest (which would still name the old phone).
+    await getIt<AccountRepository>().claimThisDevice();
+    getIt<DeviceGate>().markActive();
 
     // Only after the restore, against the database that is now live (a swap
     // replaces every singleton, this cubit's repository included). Scheduled
