@@ -2,6 +2,7 @@
 class SheetSyncStatus {
   const SheetSyncStatus({
     required this.spreadsheetTitle,
+    this.appSheetTitle,
     required this.imported,
     required this.lastSyncAt,
     required this.lastError,
@@ -10,8 +11,11 @@ class SheetSyncStatus {
     required this.skippedRows,
   });
 
-  /// `null` when no sheet is linked.
+  /// The user's own sheet (only read, at import); `null` when none is linked.
   final String? spreadsheetTitle;
+
+  /// The sheet the app made and keeps in sync; `null` until it exists.
+  final String? appSheetTitle;
   final bool imported;
   final DateTime? lastSyncAt;
   final String? lastError;
@@ -22,6 +26,8 @@ class SheetSyncStatus {
   final List<String> skippedRows;
 
   bool get isLinked => spreadsheetTitle != null;
+
+  bool get hasAppSheet => appSheetTitle != null;
 }
 
 /// A description that appears in the sheet, with how often, and the

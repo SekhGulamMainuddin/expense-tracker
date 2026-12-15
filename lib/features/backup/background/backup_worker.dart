@@ -37,20 +37,17 @@ void backupCallbackDispatcher() {
     try {
       final local = BackupLocalDataSource(db);
       final email = await local.getAccountEmail();
-      // Interest reminders need no account: track a new quarter and keep
-      // the daily reminders scheduled even if the app is never opened.
-      await _refreshInterest(db, email);
-      if (email == null) return true; // Signed out since scheduling.
-
-      final token = BackgroundGoogleToken(email, AuthRepositoryImpl.driveScope);
-      final drive = DriveRemoteDataSource(DriveRemoteDataSource.createDio(token.get));
+      // A phone another phone has replaced does nothing at all here; the app
+      // clears it on its next start.
+      if (await AccountLocalDataSource(db).replaced()) return true;
+      final token = email == null ? null : BackgroundGoogleToken(email, AuthRepositoryImpl.driveScope);
+      final drive = token == null ? null : DriveRemoteDataSource(DriveRemoteDataSource.createDio(token.get));
       final account = AccountLocalDataSource(db);
 
       // Another phone may have taken over the account: then this one writes
-      // nothing (not even to the sheet), and the app signs out on its next
-      // start, offline or not.
-      if (await account.replaced()) return true;
-      if (await token.get() != null) {
+      // nothing (not to Drive, not to the sheet), and the app signs out on
+      // its next start, offline or not.
+      if (token != null && drive != null && await token.get() != null) {
         final check = await AccountRepositoryImpl(
           local: account,
           remote: DriveAccountRemoteDataSource(drive),
@@ -61,6 +58,11 @@ void backupCallbackDispatcher() {
           return true;
         }
       }
+
+      // Interest reminders need no account: track a new quarter and keep
+      // the daily reminders scheduled even if the app is never opened.
+      await _refreshInterest(db, email);
+      if (email == null || token == null || drive == null) return true; // Signed out since scheduling.
 
       // Changes the app could not send to the linked sheet (offline, app
       // closed right after an edit) and edits made in the sheet meanwhile.

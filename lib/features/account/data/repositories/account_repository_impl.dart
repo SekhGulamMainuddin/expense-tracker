@@ -87,7 +87,7 @@ class AccountRepositoryImpl implements AccountRepository {
   /// What this phone would publish; equal to the last publish means there
   /// is nothing to send.
   Future<String> _localFingerprint() async =>
-      AccountLocalDataSource.fingerprint(await _local.importSheet(), null, await _local.categories());
+      AccountLocalDataSource.fingerprint(await _local.importSheet(), await _local.appSheet(), await _local.categories());
 
   @override
   Future<bool> wasReplacedInBackground() => _local.replaced();
@@ -100,7 +100,7 @@ class AccountRepositoryImpl implements AccountRepository {
     required DateTime activeSince,
   }) async {
     final importSheet = await _local.importSheet() ?? existing?.manifest.entity.importSheet;
-    final appSheet = existing?.manifest.entity.appSheet;
+    final appSheet = await _local.appSheet() ?? existing?.manifest.entity.appSheet;
     final categories = await _local.categories();
     final manifest = AccountManifest(
       activeDeviceId: activeDeviceId,

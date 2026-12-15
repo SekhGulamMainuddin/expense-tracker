@@ -9,6 +9,7 @@ class SheetEntry {
     required this.date,
     required this.description,
     required this.amount,
+    this.category,
   });
 
   final String expenseId;
@@ -16,7 +17,10 @@ class SheetEntry {
   final String description;
   final double amount;
 
-  String get fingerprint => SheetText.fingerprint(date, description, amount);
+  /// "Type › Subtype" for the Category column; null leaves it alone.
+  final String? category;
+
+  String get fingerprint => SheetText.fingerprint(date, description, amount, category: category);
 }
 
 /// Turns "add / change / remove this expense" into [SheetEdit]s that keep
@@ -85,10 +89,17 @@ class ExpenditurePlanner {
       SetValues(sheetId, row, ExpenditureParser.colDescription, [
         [SheetText.item(number, entry.description), entry.amount],
       ]),
+      ?_category(sheetId, row, entry),
       if (monthColors[entry.date.month] case final color?) SetRowColor(sheetId, row, row + 1, color),
       TagRow(sheetId, row, entry.expenseId),
     ];
   }
+
+  static SetValues? _category(int sheetId, int row, SheetEntry entry) => entry.category == null
+      ? null
+      : SetValues(sheetId, row, ExpenditureParser.colCategory, [
+          [entry.category],
+        ]);
 
   List<SheetEdit> _insertMonth(ParsedTab tab, SheetEntry entry) {
     final sheetId = tab.grid.sheetId;
@@ -105,6 +116,7 @@ class ExpenditurePlanner {
           entry.amount,
         ],
       ]),
+      ?_category(sheetId, row, entry),
       if (monthColors[entry.date.month] case final color?) SetRowColor(sheetId, row, row + 1, color),
       TagRow(sheetId, row, entry.expenseId),
     ];
@@ -121,6 +133,7 @@ class ExpenditurePlanner {
       SetValues(sheetId, item.row, ExpenditureParser.colDescription, [
         [SheetText.item(number, entry.description), entry.amount],
       ]),
+      ?_category(sheetId, item.row, entry),
       _totals(sheetId, at.month.start, at.month.end, newTotal),
     ];
   }

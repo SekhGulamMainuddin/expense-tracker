@@ -37,6 +37,9 @@ class SheetSyncRepositoryImpl implements SheetSyncRepository, UnreadableRowsRepo
 
   static Future<bool> _always() async => true;
 
+  /// Copied along with the year tabs; see `InterestSheet.title`.
+  static const interestTabTitle = 'Credit Interest Payment';
+
   /// Tag writes per request during the import, well inside API limits.
   static const int tagBatchSize = 500;
 
@@ -74,6 +77,21 @@ class SheetSyncRepositoryImpl implements SheetSyncRepository, UnreadableRowsRepo
   }
 
   @override
+  ResultVoid adoptSheets({
+    required String importSpreadsheetId,
+    required String importTitle,
+    String? appSpreadsheetId,
+    String? appTitle,
+  }) =>
+      _guard(() async {
+        await _local.setConnection(spreadsheetId: importSpreadsheetId, title: importTitle);
+        if (appSpreadsheetId == null) return;
+        await _local.setAppSheet(spreadsheetId: appSpreadsheetId, title: appTitle ?? '');
+        await _local.markAppSheetReady();
+        await _local.markImported();
+      });
+
+  @override
   ResultVoid disconnect() => _guard(_local.clearConnection);
 
   @override
@@ -83,11 +101,12 @@ class SheetSyncRepositoryImpl implements SheetSyncRepository, UnreadableRowsRepo
   ResultFuture<SheetSyncStatus> getStatus() => _guard(() async {
         final connection = await _local.getConnection();
         return SheetSyncStatus(
-          spreadsheetTitle: connection?.title,
+          spreadsheetTitle: connection?.importTitle,
+          appSheetTitle: connection?.appTitle,
           imported: connection?.imported ?? false,
           lastSyncAt: await _local.getLastSyncAt(),
           lastError: await _local.getLastError(),
-          pendingChanges: connection == null ? 0 : await _local.countPending(),
+          pendingChanges: connection?.appSpreadsheetId == null ? 0 : await _local.countPending(),
           conflicts: (await _local.conflicts()).length,
           skippedRows: await _local.getSkipped(),
         );
@@ -105,26 +124,27 @@ class SheetSyncRepositoryImpl implements SheetSyncRepository, UnreadableRowsRepo
   @override
   ResultFuture<ImportPreview> previewImport() => _guard(() async {
         final connection = await _requireConnection();
-        final session = await _Session.open(_gateway, connection.spreadsheetId);
+        final session = await _Session.open(_gateway, connection.importSpreadsheetId);
         await session.readAllYearTabs();
 
         final categories = await _local.categories();
         final rules = await _local.rules();
         final unlinked = await _local.unlinkedByFingerprint();
-        final owned = await _ownedTags();
         final groups = <String, ({String example, int count, double total})>{};
         final unreadable = <UnreadableRow>[];
         var readable = 0;
         var matched = 0;
 
         for (final tab in session.yearTabs) {
-          for (final item in session.parsed(tab.title).items.where((i) => !owned.contains(i.tag))) {
+          // The user's own sheet: any tags in it are from an older version
+          // of the app and mean nothing now.
+          for (final item in session.parsed(tab.title).items) {
             if (!item.readable) {
               unreadable.add(UnreadableRow(tab: tab.title, row: item.row + 1, text: item.rawText, reason: item.problem!));
               continue;
             }
             readable++;
-            if (unlinked.containsKey(item.fingerprint)) matched++;
+            if (unlinked.containsKey(item.contentFingerprint)) matched++;
             final key = SheetText.normalize(item.description);
             final g = groups[key];
             groups[key] = (
@@ -155,67 +175,149 @@ class SheetSyncRepositoryImpl implements SheetSyncRepository, UnreadableRowsRepo
         );
       });
 
+  /// Reads the user's sheet into expenses. The sheet itself is not touched:
+  /// no tags, no links. The app's own sheet ([createAppSheet]) is what gets
+  /// synced, once the categories are tidied up.
   @override
   ResultFuture<int> runImport({required Map<String, int> categoryByDescription, int? fallbackCategoryId}) =>
       _locked(() async {
         final connection = await _requireConnection();
         await _local.saveRules(categoryByDescription);
-        final session = await _Session.open(_gateway, connection.spreadsheetId);
+        final session = await _Session.open(_gateway, connection.importSpreadsheetId);
         await session.readAllYearTabs();
         final fallback = fallbackCategoryId ?? await _local.ensureUncategorized();
         final suggester = CategorySuggester(await _local.categories(), await _local.rules());
-        final unlinked = await _local.unlinkedByFingerprint();
-        // Read before step 1 creates links: new ids can equal stale ones.
-        final owned = await _ownedTags();
+        // Already in the app (added by hand, or an earlier import): kept,
+        // not duplicated.
+        final existing = await _local.unlinkedByFingerprint();
 
-        // 1. Create (or match) the expenses and their links, unconfirmed
-        //    until the sheet holds their tags.
-        final tagsByTab = <GridTab, List<TagRow>>{};
-        final staleTags = <UntagExpense>[];
+        var imported = 0;
         await _local.fromSheet(() async {
           for (final tab in session.yearTabs) {
-            final grid = session.book.byTitle(tab.title)!;
-            for (final item in session.parsed(tab.title).items.where((i) => !owned.contains(i.tag) && i.readable)) {
-              if (item.tag case final stale?) staleTags.add(UntagExpense(grid.sheetId, stale));
-              final fp = item.fingerprint!;
-              final matches = unlinked[fp];
-              final id = matches != null && matches.isNotEmpty
-                  ? matches.removeAt(0)
-                  : await _local.insertFromSheet(
-                      date: item.date!,
-                      description: item.description,
-                      amount: item.amount!,
-                      categoryId: suggester.suggest(SheetText.normalize(item.description)) ?? fallback,
-                    );
-              await _local.upsertLink(id, tab: tab.title, fingerprint: fp, confirmed: false);
-              tagsByTab.putIfAbsent(grid, () => []).add(TagRow(grid.sheetId, item.row, '$id'));
+            for (final item in session.parsed(tab.title).items.where((i) => i.readable)) {
+              final matches = existing[item.contentFingerprint];
+              if (matches != null && matches.isNotEmpty) {
+                matches.removeAt(0);
+              } else {
+                await _local.insertFromSheet(
+                  date: item.date!,
+                  description: item.description,
+                  amount: item.amount!,
+                  categoryId: suggester.suggest(SheetText.normalize(item.description)) ?? fallback,
+                );
+              }
+              imported++;
             }
           }
         });
-
-        // 2. Remove stale tags first, all of them: a stale id can equal a
-        //    new one, and removing it after the new tag landed would remove
-        //    that too.
-        for (var i = 0; i < staleTags.length; i += tagBatchSize) {
-          await session.apply(staleTags.sublist(i, min(i + tagBatchSize, staleTags.length)));
-        }
-
-        // 3. Tag the rows in batches, confirming each batch that lands. If a
-        //    batch fails, the next sync finds the rows by content and
-        //    finishes the job (see [_reconcileUnconfirmed]).
-        var imported = 0;
-        for (final tags in tagsByTab.values) {
-          for (var i = 0; i < tags.length; i += tagBatchSize) {
-            final batch = tags.sublist(i, min(i + tagBatchSize, tags.length));
-            await session.apply(batch);
-            await _local.confirmLinks(batch.map((t) => int.parse(t.expenseId)));
-            imported += batch.length;
-          }
-        }
         await _local.markImported();
-        await _local.recordSync(at: _now(), skipped: const []);
         return imported;
       });
+
+  // ---------------------------------------------------------------------------
+  // The app's own sheet
+  // ---------------------------------------------------------------------------
+
+  /// Copies the user's sheet (year tabs, colour rules, interest tab, with
+  /// their formatting) into a new spreadsheet, adds the Category column and
+  /// tags each row with its expense. From then on that copy is the synced
+  /// sheet; the original is left alone (the app's old tags are removed).
+  @override
+  ResultFuture<String> createAppSheet() => _locked(() async {
+        final connection = await _requireConnection();
+        if (!connection.imported) throw StateError("Import the sheet's history first.");
+        if (connection.appSpreadsheetId != null) throw StateError('The app sheet already exists.');
+
+        final source = await _gateway.getInfo(connection.importSpreadsheetId);
+        final title = '${connection.importTitle} (Expense Tracker)';
+        // A set-up that failed half way is finished on the same copy, never a
+        // second one; every step below can safely run again.
+        var appId = connection.unfinishedAppSpreadsheetId;
+        if (appId == null) {
+          final copied = source.tabs
+              .where((t) =>
+                  SheetText.yearOfTab(t.title) != null ||
+                  t.title == GoogleSheetsGateway.legendTab ||
+                  t.title == interestTabTitle)
+              .toList();
+          appId = await _gateway.copyToNewSpreadsheet(
+            fromSpreadsheetId: connection.importSpreadsheetId,
+            tabs: copied,
+            title: title,
+          );
+          await _local.setAppSheet(spreadsheetId: appId, title: title);
+        }
+
+        final session = await _Session.open(_gateway, appId);
+        await session.readAllYearTabs();
+        final planner = ExpenditurePlanner(monthColors: await session.monthColors());
+        final years = session.yearTabs.toList();
+        if (years.isNotEmpty) {
+          // A copy may carry the original's old tags: start clean.
+          await session.apply([UntagAll(years.first.sheetId)]);
+        }
+
+        // Rows fixed in clean-up: their expenses are written in properly below.
+        for (final identity in await _local.fixedRows()) {
+          final row = _rowByIdentity(session, identity);
+          if (row != null) await session.apply(planner.delete(row.parsed, row.item));
+        }
+
+        // Each row that is an expense gets its tag and its Category cell.
+        final unlinked = await _local.unlinkedByFingerprint();
+        final links = <({int id, String tab, String fingerprint})>[];
+        for (final tab in years) {
+          final edits = <SheetEdit>[SetValues(tab.sheetId, 0, ExpenditureParser.colCategory, [['Category']])];
+          for (final item in session.parsed(tab.title).items.where((i) => i.readable)) {
+            final matches = unlinked[item.contentFingerprint];
+            if (matches == null || matches.isEmpty) continue;
+            final id = matches.removeAt(0);
+            final app = (await _local.getExpense(id))!;
+            edits
+              ..add(TagRow(tab.sheetId, item.row, '$id'))
+              ..add(SetValues(tab.sheetId, item.row, ExpenditureParser.colCategory, [[app.category]]));
+            links.add((
+              id: id,
+              tab: tab.title,
+              fingerprint: SheetText.fingerprint(item.date!, item.description, item.amount!, category: app.category),
+            ));
+          }
+          for (var i = 0; i < edits.length; i += tagBatchSize) {
+            await session.apply(edits.sublist(i, min(i + tagBatchSize, edits.length)));
+          }
+        }
+
+        await _local.fromSheet(() async {
+          for (final l in links) {
+            await _local.upsertLink(l.id, tab: l.tab, fingerprint: l.fingerprint);
+          }
+        });
+        await _local.clearFixedRows();
+        // Expenses the copy does not have (added in the app since the
+        // import, or fixed in clean-up) are written in by the first sync.
+        await _local.queue([for (final ids in unlinked.values) ...ids]);
+
+        // The original is the user's again: remove the old app tags.
+        try {
+          final first = source.tabs.where((t) => SheetText.yearOfTab(t.title) != null).firstOrNull;
+          if (first != null) await _gateway.apply(connection.importSpreadsheetId, [UntagAll(first.sheetId)]);
+        } catch (_) {
+          // Harmless leftovers; nothing reads them any more.
+        }
+
+        await _local.markAppSheetReady();
+        await _sync(appId, fullScan: true);
+        return title;
+      });
+
+  static ({ParsedTab parsed, ParsedItem item})? _rowByIdentity(_Session session, String identity) {
+    final tab = identity.split('|').first;
+    if (!session.readTitles.contains(tab)) return null;
+    final parsed = session.parsed(tab);
+    final hit = _unreadableIn(parsed).where((r) => r.row.identity == identity).firstOrNull;
+    if (hit == null) return null;
+    return (parsed: parsed, item: parsed.items.firstWhere((i) => i.row == hit.row.gridRow));
+  }
 
   // ---------------------------------------------------------------------------
   // Sync
@@ -225,8 +327,10 @@ class SheetSyncRepositoryImpl implements SheetSyncRepository, UnreadableRowsRepo
   ResultFuture<SyncReport> sync({bool fullScan = false}) async {
     final result = await _locked(() async {
       final connection = await _local.getConnection();
-      if (connection == null || !connection.imported) return SyncReport()..ran = false;
-      return _sync(connection.spreadsheetId, fullScan: fullScan);
+      final appId = connection?.appSpreadsheetId;
+      // Only the app's own sheet is synced, once it exists.
+      if (connection == null || !connection.imported || appId == null) return SyncReport()..ran = false;
+      return _sync(appId, fullScan: fullScan);
     });
     if (result case Error(:final failure)) await _local.recordError(failure.message);
     return result;
@@ -323,7 +427,13 @@ class SheetSyncRepositoryImpl implements SheetSyncRepository, UnreadableRowsRepo
           report.conflicts++;
           continue;
         }
-        await _local.updateFromSheet(id, day: hit.item.date!, description: hit.item.description, amount: hit.item.amount!);
+        // A category typed in column F re-files the expense (an empty cell
+        // keeps it where it is).
+        await _local.updateFromSheet(id,
+            day: hit.item.date!,
+            description: hit.item.description,
+            amount: hit.item.amount!,
+            categoryId: await _local.categoryForPath(hit.item.category));
         await _local.upsertLink(id, tab: hit.tab, fingerprint: sheetFp);
         report.updatedFromSheet++;
       }
@@ -348,7 +458,8 @@ class SheetSyncRepositoryImpl implements SheetSyncRepository, UnreadableRowsRepo
             continue;
           }
           if (session.claimed(title, item.row)) continue;
-          final category = suggester.suggest(SheetText.normalize(item.description)) ??
+          final category = await _local.categoryForPath(item.category) ??
+              suggester.suggest(SheetText.normalize(item.description)) ??
               (fallback ??= await _local.ensureUncategorized());
           final id = await _local.insertFromSheet(
               date: item.date!, description: item.description, amount: item.amount!, categoryId: category);
@@ -384,7 +495,13 @@ class SheetSyncRepositoryImpl implements SheetSyncRepository, UnreadableRowsRepo
         continue;
       }
 
-      final entry = SheetEntry(expenseId: '$id', date: app.date, description: app.description, amount: app.amount);
+      final entry = SheetEntry(
+        expenseId: '$id',
+        date: app.date,
+        description: app.description,
+        amount: app.amount,
+        category: app.category,
+      );
       final target = SheetText.yearTabTitle(app.date.year);
       if (current != null && current.item.fingerprint == entry.fingerprint) {
         await _local.upsertLink(id, tab: current.title, fingerprint: entry.fingerprint);
@@ -495,14 +612,17 @@ class SheetSyncRepositoryImpl implements SheetSyncRepository, UnreadableRowsRepo
   @override
   ResultFuture<List<UnreadableSheetRow>> rows() => _guard(() async {
         final connection = await _requireConnection();
-        final session = await _Session.open(_gateway, connection.spreadsheetId);
+        // The app's sheet once it exists (a copy, so the same rows); until
+        // then the user's own, only read.
+        final appId = connection.appSpreadsheetId;
+        final session = await _Session.open(_gateway, appId ?? connection.importSpreadsheetId);
         await session.readAllYearTabs();
-        final owned = await _ownedTags();
-        final ignored = await _local.ignoredRows();
+        final owned = appId == null ? const <String>{} : await _ownedTags();
+        final done = {...await _local.ignoredRows(), ...await _local.fixedRows()};
         return [
           for (final tab in session.yearTabs)
             for (final row in _unreadableIn(session.parsed(tab.title)))
-              if (!owned.contains(row.tag) && !ignored.contains(row.row.identity)) row.row,
+              if (!owned.contains(row.tag) && !done.contains(row.row.identity)) row.row,
         ];
       });
 
@@ -514,7 +634,21 @@ class SheetSyncRepositoryImpl implements SheetSyncRepository, UnreadableRowsRepo
         if (description.isEmpty || fix.amount <= 0) throw StateError('It needs a description and an amount.');
 
         final connection = await _requireConnection();
-        final session = await _Session.open(_gateway, connection.spreadsheetId);
+        final appId = connection.appSpreadsheetId;
+        if (appId == null) {
+          // The user's own sheet is never written to: the expense is added
+          // now, and the row is replaced in the copy when the app sheet is
+          // made.
+          await _local.fromSheet(() => _local.insertFromSheet(
+                date: fix.date,
+                description: description,
+                amount: fix.amount,
+                categoryId: categoryId,
+              ));
+          await _local.markRowFixed(row.identity);
+          return;
+        }
+        final session = await _Session.open(_gateway, appId);
         final tab = session.info.tab(row.tab);
         if (tab == null) throw StateError('The tab "${row.tab}" is gone.');
         await session.read(tab);
@@ -529,7 +663,13 @@ class SheetSyncRepositoryImpl implements SheetSyncRepository, UnreadableRowsRepo
               amount: fix.amount,
               categoryId: categoryId,
             ));
-        final entry = SheetEntry(expenseId: '$id', date: fix.date, description: description, amount: fix.amount);
+        final entry = SheetEntry(
+          expenseId: '$id',
+          date: fix.date,
+          description: description,
+          amount: fix.amount,
+          category: await _local.categoryPathOf(categoryId),
+        );
         final target = SheetText.yearTabTitle(fix.date.year);
         try {
           await session.ensureYearTab(fix.date.year, planner, _newSheetId);

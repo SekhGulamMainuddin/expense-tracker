@@ -14,14 +14,21 @@ class InterestRepositoryImpl implements InterestRepository {
     required InterestNotifier notifier,
     required SheetSyncLocalDataSource sheetLocal,
     required SheetsGateway gateway,
+    Future<bool> Function()? mayWrite,
     DateTime Function()? clock,
   })  : _local = local,
+        _mayWrite = mayWrite ?? _always,
         _notifier = notifier,
         _sheetLocal = sheetLocal,
         _gateway = gateway,
         _now = clock ?? DateTime.now;
 
   final InterestLocalDataSource _local;
+
+  /// False once another phone has taken over the account.
+  final Future<bool> Function() _mayWrite;
+
+  static Future<bool> _always() async => true;
   final InterestNotifier _notifier;
   final SheetSyncLocalDataSource _sheetLocal;
   final SheetsGateway _gateway;
@@ -85,12 +92,14 @@ class InterestRepositoryImpl implements InterestRepository {
 
   /// Pulls settlements typed into the sheet, then pushes the app's.
   Future<void> _syncSheet() async {
-    final connection = await _sheetLocal.getConnection();
-    if (connection == null) return;
-    final info = await _gateway.getInfo(connection.spreadsheetId);
+    // Only the app's own sheet: the user's original is never written to,
+    // and its interest history comes along in the copy.
+    final spreadsheetId = (await _sheetLocal.getConnection())?.appSpreadsheetId;
+    if (spreadsheetId == null || !await _mayWrite()) return;
+    final info = await _gateway.getInfo(spreadsheetId);
     final tabInfo = info.tab(InterestSheet.title);
     if (tabInfo == null) return;
-    final tab = await _gateway.readTab(connection.spreadsheetId, tabInfo);
+    final tab = await _gateway.readTab(spreadsheetId, tabInfo);
 
     final known = {for (final q in await _local.all()) q.quarter: q};
     for (final row in InterestSheet.parse(tab)) {
@@ -116,7 +125,7 @@ class InterestRepositoryImpl implements InterestRepository {
     for (final q in (await _local.all()).reversed) {
       if (!q.isSettled || q.inSheet) continue;
       final edits = InterestSheet.upsert(tab, q.quarter, q.amount!);
-      await _gateway.apply(connection.spreadsheetId, edits);
+      await _gateway.apply(spreadsheetId, edits);
       tab.apply(edits); // Keep the local copy in step for the next row.
       await _local.save(q.copyWith(inSheet: true));
     }

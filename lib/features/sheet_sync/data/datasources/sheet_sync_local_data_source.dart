@@ -8,10 +8,19 @@ import '../sheet/sheet_text.dart';
 
 typedef SheetLink = ({String tab, String fingerprint, bool confirmed});
 
-typedef SheetConnection = ({String spreadsheetId, String title, bool imported});
+/// The user's own sheet (read once, at import) and the sheet the app made
+/// and keeps in sync ([appSpreadsheetId], null until it is created).
+typedef SheetConnection = ({
+  String importSpreadsheetId,
+  String importTitle,
+  bool imported,
+  String? appSpreadsheetId,
+  String? appTitle,
+  String? unfinishedAppSpreadsheetId,
+});
 
 /// An app expense as the sheet shows it.
-typedef AppExpense = ({int id, DateTime date, String description, double amount});
+typedef AppExpense = ({int id, DateTime date, String description, double amount, String category});
 
 /// All database access of the sheet sync.
 class SheetSyncLocalDataSource {
@@ -20,9 +29,21 @@ class SheetSyncLocalDataSource {
   final AppDatabase _db;
 
   // Linked-sheet settings travel with the Drive backup...
+  /// The app's own sheet. Its presence is what makes the triggers queue
+  /// changes, so nothing is queued before that sheet exists.
   static const _idKey = AppDatabase.sheetIdKey;
   static const _titleKey = 'sheet.title';
+  static const _importIdKey = 'sheet.importSpreadsheetId';
+  static const _importTitleKey = 'sheet.importTitle';
   static const _importedKey = 'sheet.imported';
+
+  /// Set once the app sheet is fully set up (copied, tagged); until then
+  /// its id is kept only so a retry finishes the same copy.
+  static const _appReadyKey = 'sheet.appReady';
+
+  /// Unreadable rows fixed before the app sheet existed; removed from the
+  /// copy when it is made (their expenses are written in properly).
+  static const _fixedRowsKey = 'sheet.fixedRows';
 
   /// Unreadable rows the user chose to leave alone (see `UnreadableSheetRow.identity`).
   static const _ignoredRowsKey = 'sheet.ignoredRows';
@@ -42,23 +63,71 @@ class SheetSyncLocalDataSource {
   // ---------------------------------------------------------------------------
 
   Future<SheetConnection?> getConnection() async {
-    final id = await _db.keyValueStoreDao.getValue<String>(_idKey);
-    if (id == null) return null;
+    await _migrateSingleSheetSetup();
+    final importId = await _db.keyValueStoreDao.getValue<String>(_importIdKey);
+    if (importId == null) return null;
+    final appId = await _db.keyValueStoreDao.getValue<String>(_idKey);
+    final ready = appId != null && (await _db.keyValueStoreDao.getValue<bool>(_appReadyKey) ?? false);
     return (
-      spreadsheetId: id,
-      title: await _db.keyValueStoreDao.getValue<String>(_titleKey) ?? '',
+      importSpreadsheetId: importId,
+      importTitle: await _db.keyValueStoreDao.getValue<String>(_importTitleKey) ?? '',
       imported: await _db.keyValueStoreDao.getValue<bool>(_importedKey) ?? false,
+      appSpreadsheetId: ready ? appId : null,
+      appTitle: ready ? await _db.keyValueStoreDao.getValue<String>(_titleKey) : null,
+      unfinishedAppSpreadsheetId: ready ? null : appId,
     );
   }
 
-  /// Linking a sheet starts the change queue from empty: only changes made
-  /// from now on are written to it, never the whole history at once.
+  /// Before the app made its own sheet, the linked sheet was synced (and
+  /// tagged) directly. That sheet becomes the read-only import sheet; the
+  /// sync pauses (links and queue cleared) until the app sheet is created.
+  /// Also runs on data restored from such a backup.
+  Future<void> _migrateSingleSheetSetup() async {
+    if (await _db.keyValueStoreDao.getValue<String>(_importIdKey) != null) return;
+    final legacyId = await _db.keyValueStoreDao.getValue<String>(_idKey);
+    if (legacyId == null) return;
+    await _db.transaction(() async {
+      await _db.keyValueStoreDao.setValue(_importIdKey, legacyId);
+      await _db.keyValueStoreDao.setValue(_importTitleKey, await _db.keyValueStoreDao.getValue<String>(_titleKey) ?? '');
+      await _db.keyValueStoreDao.deleteKey(_idKey);
+      await _db.keyValueStoreDao.deleteKey(_titleKey);
+      await _db.delete(_db.sheetLinks).go();
+      await _db.delete(_db.sheetChanges).go();
+    });
+  }
+
+  /// Links the user's own sheet, to import from.
   Future<void> setConnection({required String spreadsheetId, required String title}) =>
       _db.transaction(() async {
         await _db.delete(_db.sheetChanges).go();
-        await _db.keyValueStoreDao.setValue(_idKey, spreadsheetId);
-        await _db.keyValueStoreDao.setValue(_titleKey, title);
+        await _db.keyValueStoreDao.setValue(_importIdKey, spreadsheetId);
+        await _db.keyValueStoreDao.setValue(_importTitleKey, title);
         await _db.keyValueStoreDao.setValue(_importedKey, false);
+      });
+
+  /// The app sheet's copy exists (set-up may still be running). Changes
+  /// made from now on are queued for it.
+  Future<void> setAppSheet({required String spreadsheetId, required String title}) async {
+    await _db.keyValueStoreDao.setValue(_titleKey, title);
+    await _db.keyValueStoreDao.setValue(_idKey, spreadsheetId);
+  }
+
+  /// Set-up finished: from now on the app sheet is the synced sheet.
+  Future<void> markAppSheetReady() => _db.keyValueStoreDao.setValue(_appReadyKey, true);
+
+  Future<Set<String>> fixedRows() async =>
+      ((await _db.keyValueStoreDao.getValue<List>(_fixedRowsKey)) ?? const []).cast<String>().toSet();
+
+  Future<void> markRowFixed(String identity) async =>
+      _db.keyValueStoreDao.setValue(_fixedRowsKey, [...await fixedRows(), identity]..sort());
+
+  Future<void> clearFixedRows() => _db.keyValueStoreDao.deleteKey(_fixedRowsKey);
+
+  /// Queues [ids] to be written to the sheet by the next sync.
+  Future<void> queue(Iterable<int> ids) => _db.batch((b) {
+        for (final id in ids) {
+          b.insert(_db.sheetChanges, SheetChangesCompanion.insert(expenseId: id), mode: InsertMode.insertOrIgnore);
+        }
       });
 
   Future<void> markImported() => _db.keyValueStoreDao.setValue(_importedKey, true);
@@ -70,7 +139,7 @@ class SheetSyncLocalDataSource {
       _db.keyValueStoreDao.setValue(_ignoredRowsKey, [...await ignoredRows(), identity]..sort());
 
   Future<void> clearConnection() => _db.transaction(() async {
-        for (final key in [_idKey, _titleKey, _importedKey, _ignoredRowsKey, _lastSyncKey, _lastErrorKey, _skippedKey, _lockKey]) {
+        for (final key in [_idKey, _titleKey, _appReadyKey, _importIdKey, _importTitleKey, _importedKey, _ignoredRowsKey, _fixedRowsKey, _lastSyncKey, _lastErrorKey, _skippedKey, _lockKey]) {
           await _db.keyValueStoreDao.deleteKey(key);
         }
         await _db.delete(_db.sheetChanges).go();
@@ -187,7 +256,35 @@ class SheetSyncLocalDataSource {
       date: e.date,
       description: await _description(e.title, e.categoryId),
       amount: _round(e.baseAmount),
+      category: await categoryPathOf(e.categoryId),
     );
+  }
+
+  /// "Food & Drinks › Snacks", as the app sheet's Category column shows it.
+  Future<String> categoryPathOf(int categoryId) async {
+    final categories = {for (final c in await _db.expenseDao.getAllCategories()) c.id: c};
+    final category = categories[categoryId];
+    if (category == null) return '';
+    final parent = category.parentId == null ? null : categories[category.parentId];
+    return SheetText.categoryPath(category.title, parent?.title);
+  }
+
+  /// The category a typed path names, created if it does not exist yet
+  /// (the user typed it in the sheet, so they want it). Null for an empty
+  /// path.
+  Future<int?> categoryForPath(String? path) async {
+    final parsed = SheetText.parseCategoryPath(path);
+    if (parsed == null) return null;
+    final all = await _db.expenseDao.getAllCategories();
+    bool same(String a, String b) => SheetText.normalize(a) == SheetText.normalize(b);
+    final parent = all.where((c) => c.parentId == null && same(c.title, parsed.parent)).firstOrNull;
+    final parentId = parent?.id ??
+        await _db.expenseDao.createCategory(title: parsed.parent, icon: 'category', color: 0xFF9E9E9E);
+    final childTitle = parsed.child;
+    if (childTitle == null) return parentId;
+    final child = all.where((c) => c.parentId == parentId && same(c.title, childTitle)).firstOrNull;
+    return child?.id ??
+        await _db.expenseDao.createCategory(title: childTitle, icon: 'category', color: 0xFF9E9E9E, parentId: parentId);
   }
 
   /// A blank title shows as "Category | Subcategory", as in the app.
@@ -231,7 +328,8 @@ class SheetSyncLocalDataSource {
       );
 
   /// The sheet is in INR, so a changed amount makes the expense an INR one.
-  Future<void> updateFromSheet(int id, {required DateTime day, required String description, required double amount}) async {
+  Future<void> updateFromSheet(int id,
+      {required DateTime day, required String description, required double amount, int? categoryId}) async {
     final e = await _db.expenseDao.getExpenseById(id);
     if (e == null) return;
     final sameDay = e.date.year == day.year && e.date.month == day.month && e.date.day == day.day;
@@ -242,7 +340,7 @@ class SheetSyncLocalDataSource {
       baseAmount: amountChanged ? amount : e.baseAmount,
       currency: amountChanged ? Currency.inr : e.currency,
       title: description,
-      categoryId: e.categoryId,
+      categoryId: categoryId ?? e.categoryId,
       date: sameDay ? e.date : DateTime(day.year, day.month, day.day, e.date.hour, e.date.minute),
     );
   }

@@ -54,6 +54,20 @@ class SheetSyncCubit extends Cubit<SheetSyncState> {
     );
   }
 
+  /// Copies the imported sheet into the app's own, synced sheet.
+  Future<void> createAppSheet() async {
+    final current = state;
+    if (current is! SheetSyncLoaded || _busy) return;
+    emit(SheetSyncWorking(current.status, current.conflicts, 'sheet.creating_app_sheet'));
+    final result = await _repository.createAppSheet();
+    final data = await _read();
+    if (isClosed || data == null) return;
+    result.fold(
+      (title) => emit(SheetSyncNotice(data.status, data.conflicts, 'sheet.app_sheet_created', namedArgs: {'title': title})),
+      (failure) => emit(SheetSyncFailed(data.status, data.conflicts, failure.message)),
+    );
+  }
+
   Future<void> syncNow() async {
     final current = state;
     if (current is! SheetSyncLoaded || _busy) return;

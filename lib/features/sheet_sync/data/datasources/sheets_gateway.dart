@@ -38,7 +38,7 @@ class SheetAccessException implements Exception {
 abstract interface class SheetsGateway {
   Future<SpreadsheetInfo> getInfo(String spreadsheetId);
 
-  /// Columns A–E of [tab] with merges and row tags.
+  /// Columns A–F of [tab] with merges and row tags.
   Future<GridTab> readTab(String spreadsheetId, SheetTabInfo tab);
 
   /// Month -> `#RRGGBB` from the "Color Code Rules" tab; empty if absent.
@@ -49,6 +49,15 @@ abstract interface class SheetsGateway {
 
   /// The tab holding [expenseId]'s tag anywhere in the spreadsheet.
   Future<int?> findTaggedSheetId(String spreadsheetId, String expenseId);
+
+  /// A new spreadsheet named [title] holding copies of [tabs] of
+  /// [fromSpreadsheetId] (values and formatting, same names, same order).
+  /// The source is only read. Returns the new spreadsheet's id.
+  Future<String> copyToNewSpreadsheet({
+    required String fromSpreadsheetId,
+    required List<SheetTabInfo> tabs,
+    required String title,
+  });
 }
 
 class GoogleSheetsGateway implements SheetsGateway {
@@ -121,7 +130,7 @@ class GoogleSheetsGateway implements SheetsGateway {
   @override
   Future<GridTab> readTab(String spreadsheetId, SheetTabInfo tab) async {
     final data = await _get('/$spreadsheetId', {
-      'ranges': _a1(tab.title, 'A1:E'),
+      'ranges': _a1(tab.title, 'A1:F'),
       'includeGridData': true,
       'fields': 'sheets(properties(sheetId,title,index),merges,'
           'data(startRow,rowData(values(effectiveValue)),'
@@ -218,6 +227,46 @@ class GoogleSheetsGateway implements SheetsGateway {
         final location = ((matched.first as Map)['developerMetadata'] as Map)['location'] as Map?;
         return ((location?['dimensionRange'] as Map?)?['sheetId'] as int?) ?? location?['sheetId'] as int?;
       });
+
+  @override
+  Future<String> copyToNewSpreadsheet({
+    required String fromSpreadsheetId,
+    required List<SheetTabInfo> tabs,
+    required String title,
+  }) =>
+      _guard(() async {
+        final created = await _dio.post<Map<String, dynamic>>('', data: {
+          'properties': {'title': title},
+        });
+        final id = created.data!['spreadsheetId'] as String;
+        // A new spreadsheet always has one empty tab; it goes once the
+        // copies are in (a spreadsheet cannot be left with no tab).
+        final placeholder = ((created.data!['sheets'] as List).first as Map)['properties']['sheetId'] as int;
+
+        final renames = <Map<String, dynamic>>[];
+        for (final tab in [...tabs]..sort((a, b) => a.index.compareTo(b.index))) {
+          final copy = await _dio.post<Map<String, dynamic>>(
+            '/$fromSpreadsheetId/sheets/${tab.sheetId}:copyTo',
+            data: {'destinationSpreadsheetId': id},
+          );
+          // Copies arrive as "Copy of …".
+          renames.add({
+            'updateSheetProperties': {
+              'properties': {'sheetId': copy.data!['sheetId'], 'title': tab.title},
+              'fields': 'title',
+            },
+          });
+        }
+        await _dio.post<void>('/$id:batchUpdate', data: {
+          'requests': [
+            ...renames,
+            {
+              'deleteSheet': {'sheetId': placeholder},
+            },
+          ],
+        });
+        return id;
+      });
 }
 
 abstract final class TagKeys {
@@ -288,6 +337,13 @@ abstract final class SheetEditJson {
                 ...TagKeys.lookup(expenseId),
                 'location': {'dimensionRange': _rows(sheetId, row, row + 1)},
                 'visibility': 'DOCUMENT',
+              },
+            },
+          },
+        UntagAll() => {
+            'deleteDeveloperMetadata': {
+              'dataFilter': {
+                'developerMetadataLookup': {'metadataKey': TagKeys.expenseId},
               },
             },
           },

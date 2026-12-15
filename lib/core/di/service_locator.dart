@@ -182,7 +182,8 @@ Future<void> setupServiceLocator() async {
   getIt.registerLazySingleton<InterestNotifier>(() => LocalInterestNotifier(getIt()));
 
   getIt.registerLazySingleton<InterestRepository>(
-    () => InterestRepositoryImpl(local: getIt(), notifier: getIt(), sheetLocal: getIt(), gateway: getIt()),
+    () => InterestRepositoryImpl(
+        local: getIt(), notifier: getIt(), sheetLocal: getIt(), gateway: getIt(), mayWrite: getIt<DeviceGate>().mayWrite),
   );
 
   getIt.registerLazySingleton<DeleteAccountLocalDataSource>(

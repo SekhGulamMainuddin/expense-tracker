@@ -213,7 +213,12 @@
     "synced": "Synced ({count} changes).",
     "unlink": "Unlink sheet",
     "unlink_title": "Unlink this sheet?",
-    "unlink_body": "The app stops updating the sheet. Nothing is deleted from either. You can link it again later."
+    "unlink_body": "The app stops updating the sheet. Nothing is deleted from either. You can link it again later.",
+    "app_sheet_needed_body": "Imported. Your sheet stays exactly as it is: the app only read it. Tidy up the categories if you like, then create the app's own copy (your layout plus a Category column), which the app keeps in sync from now on.",
+    "create_app_sheet": "Create my app sheet",
+    "creating_app_sheet": "Creating your app sheet… this copies every year and can take a minute.",
+    "app_sheet_created": "Created \"{title}\" in your Google Drive. It is now kept in sync.",
+    "imported_from": "Imported from (read-only)"
   },
   "interest": {
     "title": "Bank interest",
@@ -278,13 +283,14 @@
     "description": "Description",
     "amount": "Amount",
     "category": "Category",
-    "fix": "Fix in sheet",
+    "fix": "Fix",
     "ignore": "Ignore",
-    "fixed": "Added, and the sheet row is fixed.",
+    "fixed": "Added as an expense. Your original sheet is not changed; the app sheet gets the corrected row.",
     "ignored": "It will not be shown again.",
     "done": "Done",
     "ai_not_now": "Not now",
     "ai_optional": "Optional. Everything here also works by hand.",
-    "intro": "Tidy up what the import created. Every change here is optional and can be done later from Settings."
+    "intro": "Tidy up what the import created. Every change here is optional and can be done later from Settings.",
+    "create_app_sheet_hint": "When the categories look right, create the app's own copy of your sheet. Your original stays untouched."
   }
 }

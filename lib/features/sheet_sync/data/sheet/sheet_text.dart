@@ -96,6 +96,26 @@ abstract final class SheetText {
   }
 
   /// What the sync compares to notice a change on either side.
-  static String fingerprint(DateTime date, String description, double amount) =>
-      '${date.year}-${date.month}-${date.day}|${description.trim()}|${amount.toStringAsFixed(2)}';
+  /// What a row says, for spotting changes. [category] is the app sheet's
+  /// Category column; without one (the user's own sheet) the fingerprint is
+  /// the same as before that column existed.
+  static String fingerprint(DateTime date, String description, double amount, {String? category}) {
+    final base = '${date.year}-${date.month}-${date.day}|${description.trim()}|${amount.toStringAsFixed(2)}';
+    final c = category == null ? '' : normalize(category);
+    return c.isEmpty ? base : '$base|$c';
+  }
+
+  /// "Food & Drinks › Snacks", as the Category column shows it.
+  static String categoryPath(String title, String? parentTitle) =>
+      parentTitle == null ? title : '$parentTitle $categorySeparator $title';
+
+  static const categorySeparator = '›';
+
+  /// ("Food & Drinks", "Snacks") from a typed path; also accepts ">" and
+  /// "|" since a keyboard has no "›". Null for an empty cell.
+  static ({String parent, String? child})? parseCategoryPath(String? text) {
+    final parts = (text ?? '').split(RegExp(r'\s*[›>|]\s*')).map((p) => p.trim()).where((p) => p.isNotEmpty).toList();
+    if (parts.isEmpty) return null;
+    return (parent: parts.first, child: parts.length > 1 ? parts.sublist(1).join(' ') : null);
+  }
 }

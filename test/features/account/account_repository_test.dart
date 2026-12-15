@@ -53,15 +53,26 @@ void main() {
 
   tearDown(() => db.close());
 
-  test('claiming publishes this phone, its sheet and its categories', () async {
-    await db.keyValueStoreDao.setValue(AppDatabase.sheetIdKey, 'sheet-123');
+  test('claiming publishes this phone, both sheets and the categories', () async {
+    await db.keyValueStoreDao.setValue('sheet.importSpreadsheetId', 'original-123');
+    await db.keyValueStoreDao.setValue(AppDatabase.sheetIdKey, 'app-456');
+    await db.keyValueStoreDao.setValue('sheet.appReady', true);
 
     expect((await repoFor('phone-A').claimThisDevice()).isSuccess, isTrue);
 
     expect(drive.activeDevice, 'phone-A');
     final manifest = AccountManifestModel.fromJson(drive.json!).entity;
-    expect(manifest.importSheet?.id, 'sheet-123');
+    expect(manifest.importSheet?.id, 'original-123');
+    expect(manifest.appSheet?.id, 'app-456');
     expect(manifest.categories.single.title, 'Food');
+  });
+
+  test('an app sheet still being set up is not published', () async {
+    await db.keyValueStoreDao.setValue(AppDatabase.sheetIdKey, 'half-made');
+
+    await repoFor('phone-A').claimThisDevice();
+
+    expect(AccountManifestModel.fromJson(drive.json!).entity.appSheet, isNull);
   });
 
   test('a phone with no manifest yet (older install) claims it on its first check', () async {

@@ -9,6 +9,7 @@ import 'package:expense_tracker/core/widgets/primary_button.dart';
 import 'package:expense_tracker/features/sheet_sync/domain/entities/sheet_sync_entities.dart';
 import 'package:expense_tracker/features/sheet_sync/presentation/cubit/sheet_sync_cubit.dart';
 import 'package:expense_tracker/features/sheet_sync/presentation/cubit/sheet_sync_state.dart';
+import 'package:expense_tracker/features/category_cleanup/presentation/screens/category_cleanup_screen.dart';
 import 'package:expense_tracker/features/sheet_sync/presentation/screens/sheet_import_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -84,7 +85,7 @@ class SheetSyncCard extends StatelessWidget {
             SizedBox(width: 16.w),
             Expanded(
               child: AppTextBodyLg(
-                status.isLinked ? status.spreadsheetTitle! : 'sheet.title',
+                status.appSheetTitle ?? status.spreadsheetTitle ?? 'sheet.title',
                 style: context.theme.textTheme.bodyLarge!.copyWith(fontWeight: FontWeight.w600),
               ),
             ),
@@ -107,7 +108,28 @@ class SheetSyncCard extends StatelessWidget {
           ),
           SizedBox(height: 8.h),
           _unlinkButton(context),
+        ] else if (!status.hasAppSheet) ...[
+          AppTextBodyMd('sheet.app_sheet_needed_body', color: cs.onSurfaceVariant),
+          SizedBox(height: 20.h),
+          _busyOr(
+            context,
+            working,
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                PrimaryButton(buttonText: 'sheet.create_app_sheet', onPressed: _cubit.createAppSheet),
+                SizedBox(height: 8.h),
+                OutlinedButton(
+                  onPressed: () => context.push(CategoryCleanupScreen.routeName),
+                  child: AppTextBodyMd('cleanup.title'),
+                ),
+              ],
+            ),
+          ),
+          SizedBox(height: 8.h),
+          _unlinkButton(context),
         ] else ...[
+          _row(context, 'sheet.imported_from', status.spreadsheetTitle ?? ''),
           _row(context, 'sheet.last_sync', _when(status.lastSyncAt)),
           _row(context, 'sheet.waiting', '${status.pendingChanges}'),
           if (status.lastError != null)

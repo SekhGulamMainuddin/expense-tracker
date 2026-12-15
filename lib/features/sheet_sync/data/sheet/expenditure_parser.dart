@@ -20,6 +20,9 @@ class ExpenditureParser {
   static const colAmount = 3;
   static const colTotal = 4;
 
+  /// "Type › Subtype": only in the sheet the app keeps; empty elsewhere.
+  static const colCategory = 5;
+
   ParsedTab parse(GridTab grid) {
     final year = SheetText.yearOfTab(grid.title) ?? 0;
     final dataEnd = _dataEnd(grid);
@@ -63,6 +66,7 @@ class ExpenditureParser {
         rawText: descriptionText ?? '',
         amount: amount,
         tag: tag,
+        category: grid.text(r, colCategory),
         problem: problem,
         // Known even when the row is incomplete, so an emptied or half-typed
         // row can still be placed.
@@ -187,6 +191,7 @@ class ParsedItem {
     required this.rawText,
     required this.amount,
     required this.tag,
+    this.category,
     required this.problem,
     required this.date,
   });
@@ -204,6 +209,9 @@ class ParsedItem {
   /// Expense id from the row's hidden tag, if the app owns this row.
   final String? tag;
 
+  /// Column F as typed ("Food & Drinks › Snacks"), in the app's sheet.
+  final String? category;
+
   /// Why the row cannot become an expense; `null` if it can.
   final String? problem;
   final DateTime? date;
@@ -217,5 +225,9 @@ class ParsedItem {
   static const totalLineProblem = 'Looks like a total, not an expense';
 
   String? get fingerprint =>
-      readable ? SheetText.fingerprint(date!, description, amount!) : null;
+      readable ? SheetText.fingerprint(date!, description, amount!, category: category) : null;
+
+  /// Without the Category column: what an expense is recognised by when
+  /// importing from the user's own sheet.
+  String? get contentFingerprint => readable ? SheetText.fingerprint(date!, description, amount!) : null;
 }

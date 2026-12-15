@@ -25,6 +25,20 @@ abstract interface class SheetSyncRepository {
   /// Sends app changes to the sheet and brings sheet edits into the app.
   /// [fullScan] reads every year tab; otherwise only the current year's
   /// (and last year's in January), plus tabs with pending changes.
+  /// Links the sheets another phone set up (from the account manifest):
+  /// the user's own, and the app's when it exists. With the app sheet the
+  /// history is in it, so the next sync brings any missing expenses in.
+  ResultVoid adoptSheets({
+    required String importSpreadsheetId,
+    required String importTitle,
+    String? appSpreadsheetId,
+    String? appTitle,
+  });
+
+  /// Copies the user's sheet into a new spreadsheet the app keeps in sync
+  /// (with a Category column). Returns its title.
+  ResultFuture<String> createAppSheet();
+
   ResultFuture<SyncReport> sync({bool fullScan = false});
 
   ResultFuture<List<SheetConflictEntry>> conflicts();

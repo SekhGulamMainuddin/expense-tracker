@@ -137,7 +137,7 @@ void main() {
       final tab = interestTab();
       tab.apply(InterestSheet.upsert(tab, const Quarter(2026, 4), 6100));
       expectYearBlocks(tab);
-      expect(tab.rows[11], [null, 'Oct - Dec', 6100.0, null, null]);
+      expect(tab.rows[11].take(3), [null, 'Oct - Dec', 6100.0]);
       expect(tab.merges, contains(const GridRange(8, 12, 0, 1)));
     });
 
@@ -190,8 +190,13 @@ void main() {
 
     tearDown(() => db.close());
 
-    Future<void> linkSheet() =>
-        SheetSyncLocalDataSource(db).setConnection(spreadsheetId: 'sheet', title: 'Expenditure');
+    /// Interest goes to the app's own sheet, once it exists.
+    Future<void> linkSheet() async {
+      final local = SheetSyncLocalDataSource(db);
+      await local.setConnection(spreadsheetId: 'original', title: 'Expenditure');
+      await local.setAppSheet(spreadsheetId: 'sheet', title: 'Expenditure (Expense Tracker)');
+      await local.markAppSheetReady();
+    }
 
     GridTab tab() => sheets.tab(InterestSheet.title);
 

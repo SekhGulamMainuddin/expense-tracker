@@ -1,5 +1,5 @@
 /// An in-memory copy of one spreadsheet tab, limited to what the sync needs:
-/// cell values in columns A–E, merged ranges, row background colours and
+/// cell values in columns A–F, merged ranges, row background colours and
 /// the hidden expense-id tag on each row.
 ///
 /// [apply] mirrors how Google Sheets carries out the same [SheetEdit]s, so
@@ -19,7 +19,7 @@ class GridTab {
         rowTags = rowTags ?? {},
         rowColors = rowColors ?? {};
 
-  static const int columns = 5; // A..E
+  static const int columns = 6; // A..F (F: Category, in the app's sheet)
 
   final int sheetId;
   final String title;
@@ -48,7 +48,7 @@ class GridTab {
         rowColors: Map.of(rowColors),
       );
 
-  Object? cell(int row, int col) => row < rows.length ? rows[row][col] : null;
+  Object? cell(int row, int col) => row < rows.length && col < rows[row].length ? rows[row][col] : null;
 
   String? text(int row, int col) {
     final v = cell(row, col);
@@ -61,6 +61,11 @@ class GridTab {
   /// reject the request, so planner bugs fail loudly in tests.
   void apply(List<SheetEdit> edits) {
     for (final edit in edits) {
+      // Spreadsheet-wide, like the API's request.
+      if (edit is UntagAll) {
+        rowTags.clear();
+        continue;
+      }
       if (edit.sheetId != sheetId) continue;
       switch (edit) {
         case InsertRows():
@@ -93,6 +98,8 @@ class GridTab {
           rowTags[edit.row] = edit.expenseId;
         case UntagExpense():
           rowTags.removeWhere((_, id) => id == edit.expenseId);
+        case UntagAll():
+          rowTags.clear();
         case AddTabCopy():
           break; // Creates another tab; see [GridWorkbook].
       }
@@ -287,7 +294,7 @@ final class UnmergeCells extends SheetEdit {
   String toString() => 'Unmerge($range)';
 }
 
-/// Background colour for columns A–E of rows [start, end).
+/// Background colour for columns A–F of rows [start, end).
 final class SetRowColor extends SheetEdit {
   const SetRowColor(super.sheetId, this.start, this.end, this.color);
 
@@ -311,6 +318,15 @@ final class TagRow extends SheetEdit {
 
   @override
   String toString() => 'TagRow($row #$expenseId)';
+}
+
+/// Removes every expense tag in the whole spreadsheet ([sheetId] is any
+/// tab of it; the request is not tab-specific).
+final class UntagAll extends SheetEdit {
+  const UntagAll(super.sheetId);
+
+  @override
+  String toString() => 'UntagAll';
 }
 
 /// Removes an expense's tag wherever it is.
@@ -352,7 +368,12 @@ class GridWorkbook {
 
   void apply(List<SheetEdit> edits) {
     for (final edit in edits) {
-      if (edit is AddTabCopy) {
+      if (edit is UntagAll) {
+        // Spreadsheet-wide, like the API's deleteDeveloperMetadata.
+        for (final tab in tabs.values) {
+          tab.rowTags.clear();
+        }
+      } else if (edit is AddTabCopy) {
         final source = tabs[edit.sheetId];
         if (source == null) throw StateError('No tab ${edit.sheetId} to copy');
         if (byTitle(edit.title) != null) throw StateError('Tab "${edit.title}" exists');

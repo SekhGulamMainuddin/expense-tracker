@@ -117,8 +117,8 @@ void main() {
         ],
       }, const SheetTabInfo(sheetId: 6, title: '2026 Expenditure', index: 1, rowCount: 1000));
 
-      expect(grid.rows[1], ['January', '1st January', '1. Lunch', 217, null]);
-      expect(grid.rows[2], [null, null, '2. Tea', 15, null]);
+      expect(grid.rows[1], ['January', '1st January', '1. Lunch', 217, null, null]);
+      expect(grid.rows[2], [null, null, '2. Tea', 15, null, null]);
       expect(grid.merges, [const GridRange(1, 3, 0, 1)]);
       expect(grid.rowTags, {1: '7'});
     });

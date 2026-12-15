@@ -187,7 +187,7 @@ void main() {
       expect(fresh.merges, isEmpty);
 
       run(fresh, (t) => planner.insert(parse(t), entry('14', DateTime(2027, 1, 1), 'New year', 100)));
-      expect(fresh.rows[1], ['January', '1st January', '1. New year', 100.0, 100.0]);
+      expect(fresh.rows[1], ['January', '1st January', '1. New year', 100.0, 100.0, null]);
     });
   });
 

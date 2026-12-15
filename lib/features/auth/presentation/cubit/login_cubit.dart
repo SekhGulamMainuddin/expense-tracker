@@ -78,9 +78,10 @@ class LoginCubit extends Cubit<LoginState> {
   Future<void> _syncLinkedSheet() async {
     final sheets = getIt<SheetSyncRepository>();
     var status = (await sheets.getStatus()).dataOrNull;
-    // The account manifest may know a sheet this phone's data does not
-    // (e.g. linked after the last backup): link it again.
-    final known = (await getIt<AccountRepository>().read()).dataOrNull?.importSheet;
+    // The account manifest may know sheets this phone's data does not
+    // (e.g. set up after the last backup): link them again.
+    final manifest = (await getIt<AccountRepository>().read()).dataOrNull;
+    final known = manifest?.importSheet;
     if (status == null || (!status.isLinked && known == null)) return;
 
     // Sheets access is asked for here only when a sheet is actually linked.
@@ -88,14 +89,22 @@ class LoginCubit extends Cubit<LoginState> {
     if (await auth.getSheetsAccessToken() == null && (await auth.requestSheetsPermission()).isFailure) return;
 
     if (!status.isLinked && known != null) {
-      if ((await sheets.connect(known.id)).isFailure) return;
+      final app = manifest?.appSheet;
+      final adopted = await sheets.adoptSheets(
+        importSpreadsheetId: known.id,
+        importTitle: known.title,
+        appSpreadsheetId: app?.id,
+        appTitle: app?.title,
+      );
+      if (adopted.isFailure) return;
       status = (await sheets.getStatus()).dataOrNull;
     }
-    // Not imported yet: that needs the user's choices, on the sheet card.
-    if (status == null || !status.isLinked || !status.imported) return;
+    // Nothing to sync before the app sheet exists (the user's own sheet is
+    // never written to), or before the history is imported.
+    if (status == null || !status.hasAppSheet || !status.imported) return;
 
     if (isClosed) return;
-    emit(LoginSyncingSheet(status.spreadsheetTitle!));
+    emit(LoginSyncingSheet(status.appSheetTitle!));
     await sheets.sync(fullScan: true);
   }
 }

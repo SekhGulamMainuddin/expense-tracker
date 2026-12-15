@@ -25,8 +25,11 @@ class AccountLocalDataSource {
   static const _claimPendingKey = '${_prefix}claimPending';
 
   // Linked-sheet keys, as the sheet sync stores them (backed up).
-  static const _importSheetIdKey = AppDatabase.sheetIdKey;
-  static const _importSheetTitleKey = 'sheet.title';
+  static const _importSheetIdKey = 'sheet.importSpreadsheetId';
+  static const _importSheetTitleKey = 'sheet.importTitle';
+  static const _appSheetIdKey = AppDatabase.sheetIdKey;
+  static const _appSheetTitleKey = 'sheet.title';
+  static const _appSheetReadyKey = 'sheet.appReady';
 
   Future<String?> deviceId() => _db.keyValueStoreDao.getValue<String>(_deviceIdKey);
 
@@ -55,6 +58,14 @@ class AccountLocalDataSource {
     final id = await _db.keyValueStoreDao.getValue<String>(_importSheetIdKey);
     if (id == null) return null;
     return SheetRef(id: id, title: await _db.keyValueStoreDao.getValue<String>(_importSheetTitleKey) ?? '');
+  }
+
+  /// The sheet the app made, once set up.
+  Future<SheetRef?> appSheet() async {
+    final id = await _db.keyValueStoreDao.getValue<String>(_appSheetIdKey);
+    final ready = await _db.keyValueStoreDao.getValue<bool>(_appSheetReadyKey) ?? false;
+    if (id == null || !ready) return null;
+    return SheetRef(id: id, title: await _db.keyValueStoreDao.getValue<String>(_appSheetTitleKey) ?? '');
   }
 
   /// What would be published: compared with the last publish to skip

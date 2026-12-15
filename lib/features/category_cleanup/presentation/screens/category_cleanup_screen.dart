@@ -9,6 +9,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:go_router/go_router.dart';
 
+import '../cubit/app_sheet_cubit.dart';
 import '../cubit/category_cleanup_cubit.dart';
 import '../cubit/category_cleanup_state.dart';
 import '../cubit/unreadable_rows_cubit.dart';
@@ -32,6 +33,7 @@ class CategoryCleanupScreen extends StatefulWidget {
 class _CategoryCleanupScreenState extends State<CategoryCleanupScreen> {
   String? _cleanupScope;
   String? _rowsScope;
+  String? _appSheetScope;
 
   CategoryCleanupCubit get _cleanup => getIt<CategoryCleanupCubit>();
   UnreadableRowsCubit get _rows => getIt<UnreadableRowsCubit>();
@@ -47,11 +49,16 @@ class _CategoryCleanupScreenState extends State<CategoryCleanupScreen> {
       scopeName: 'unreadable_rows_scope',
       create: () => UnreadableRowsCubit(getIt(), getIt(), getIt())..load(),
     );
+    _appSheetScope = CubitScope.open<AppSheetCubit>(
+      scopeName: 'app_sheet_scope',
+      create: () => AppSheetCubit(getIt(), getIt())..load(),
+    );
     getIt<OnDeviceAiCubit>().load();
   }
 
   @override
   void dispose() {
+    CubitScope.close(_appSheetScope);
     CubitScope.close(_rowsScope);
     CubitScope.close(_cleanupScope);
     super.dispose();
@@ -137,6 +144,7 @@ class _CategoryCleanupScreenState extends State<CategoryCleanupScreen> {
                   },
                 ),
               ),
+              const _CreateAppSheetBar(),
             ],
           ),
         ),
@@ -174,6 +182,63 @@ class _WorkingBar extends StatelessWidget {
           );
         },
       ),
+    );
+  }
+}
+
+/// The step after tidying up: the app's own copy of the sheet. Shown only
+/// while there is an imported sheet without one.
+class _CreateAppSheetBar extends StatelessWidget {
+  const _CreateAppSheetBar();
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = context.theme.colorScheme;
+    final cubit = getIt<AppSheetCubit>();
+    return BlocConsumer<AppSheetCubit, AppSheetState>(
+      bloc: cubit,
+      listener: (context, state) {
+        switch (state) {
+          case AppSheetCreated(:final title):
+            context.showAppSnackBar('sheet.app_sheet_created'.tr(namedArgs: {'title': title}));
+          case AppSheetFailed(:final message):
+            context.showAppSnackBar(message);
+          default:
+            break;
+        }
+      },
+      builder: (context, state) {
+        if (state is AppSheetNotOffered || state is AppSheetCreated) return const SizedBox.shrink();
+        return SafeArea(
+          top: false,
+          child: Container(
+            padding: EdgeInsets.fromLTRB(16.w, 12.h, 16.w, 12.h),
+            decoration: BoxDecoration(
+              color: cs.surfaceContainer,
+              border: Border(top: BorderSide(color: cs.outlineVariant)),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                AppTextLabelMd(
+                  state is AppSheetCreating ? 'sheet.creating_app_sheet' : 'cleanup.create_app_sheet_hint',
+                  color: cs.onSurfaceVariant,
+                ),
+                SizedBox(height: 8.h),
+                if (state is AppSheetCreating)
+                  const LinearProgressIndicator()
+                else
+                  FilledButton.icon(
+                    onPressed: cubit.create,
+                    icon: Icon(Icons.add_chart, size: 18.r),
+                    label: Text('sheet.create_app_sheet'.tr()),
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 }
