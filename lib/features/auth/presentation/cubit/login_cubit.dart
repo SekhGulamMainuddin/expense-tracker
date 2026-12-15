@@ -5,6 +5,7 @@ import 'package:expense_tracker/features/account/domain/repositories/account_rep
 import 'package:expense_tracker/features/auth/presentation/cubit/login_state.dart';
 import 'package:expense_tracker/features/backup/domain/entities/backup_status.dart';
 import 'package:expense_tracker/features/backup/domain/repositories/backup_repository.dart';
+import 'package:expense_tracker/features/sheet_sync/domain/repositories/sheet_sync_repository.dart';
 
 import '../../domain/auth_repository.dart';
 
@@ -40,7 +41,7 @@ class LoginCubit extends Cubit<LoginState> {
   }
 
   Future<void> _restoreBackup() async {
-    emit(LoginSyncing());
+    emit(LoginRestoring());
 
     // Downloads only what this device is missing: nothing on a re-login to
     // an up-to-date phone, the snapshot plus deltas on a new one. Errors
@@ -66,6 +67,35 @@ class LoginCubit extends Cubit<LoginState> {
     if (email != null) {
       await getIt<BackupRepository>().enableAutoBackup(accountEmail: email);
     }
-    emit(LoginSuccess());
+
+    await _syncLinkedSheet();
+    if (!isClosed) emit(LoginSuccess());
+  }
+
+  /// A sheet linked on another phone (it came with the restore) is synced
+  /// now, before the app opens, so what the user sees is current. Never
+  /// blocks sign-in: on any failure the normal sync retries later.
+  Future<void> _syncLinkedSheet() async {
+    final sheets = getIt<SheetSyncRepository>();
+    var status = (await sheets.getStatus()).dataOrNull;
+    // The account manifest may know a sheet this phone's data does not
+    // (e.g. linked after the last backup): link it again.
+    final known = (await getIt<AccountRepository>().read()).dataOrNull?.importSheet;
+    if (status == null || (!status.isLinked && known == null)) return;
+
+    // Sheets access is asked for here only when a sheet is actually linked.
+    final auth = getIt<AuthRepository>();
+    if (await auth.getSheetsAccessToken() == null && (await auth.requestSheetsPermission()).isFailure) return;
+
+    if (!status.isLinked && known != null) {
+      if ((await sheets.connect(known.id)).isFailure) return;
+      status = (await sheets.getStatus()).dataOrNull;
+    }
+    // Not imported yet: that needs the user's choices, on the sheet card.
+    if (status == null || !status.isLinked || !status.imported) return;
+
+    if (isClosed) return;
+    emit(LoginSyncingSheet(status.spreadsheetTitle!));
+    await sheets.sync(fullScan: true);
   }
 }

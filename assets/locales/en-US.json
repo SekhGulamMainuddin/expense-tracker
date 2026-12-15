@@ -114,10 +114,11 @@
     "delete_warning": "Permanently delete your account and all associated ledger data. This action cannot be undone."
   },
   "auth": {
-    "syncing": "Syncing Cloud Backup...",
+    "syncing": "Restoring your data from Google Drive…",
     "tagline": "Experience the next generation of financial intelligence and asset management.",
     "google_signin": "Continue with Google",
-    "signed_out_elsewhere": "You signed in on another phone, so this one was signed out and its data cleared. Your data is safe in your Google account."
+    "signed_out_elsewhere": "You signed in on another phone, so this one was signed out and its data cleared. Your data is safe in your Google account.",
+    "syncing_sheet": "Syncing with your Google Sheet \"{title}\"…"
   },
   "transactions": {
     "title": "Transactions",

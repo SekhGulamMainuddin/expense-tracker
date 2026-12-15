@@ -91,13 +91,15 @@ class _LoginScreenState extends State<LoginScreen> {
                           return Column(
                             children: [
                               _GoogleSignInButton(
-                                isLoading: state is LoginLoading || state is LoginSyncing,
+                                isLoading: state is LoginLoading || state is LoginRestoring || state is LoginSyncingSheet,
                                 onPressed: () => _loginCubit.signInWithGoogle(),
                               ),
-                              if (state is LoginSyncing) ...[
+                              if (state is LoginRestoring || state is LoginSyncingSheet) ...[
                                 SizedBox(height: 16.h),
-                                  AppTextLabelMd(
-                                    'auth.syncing',
+                                AppTextLabelMd(
+                                  state is LoginSyncingSheet ? 'auth.syncing_sheet' : 'auth.syncing',
+                                  namedArgs: {if (state is LoginSyncingSheet) 'title': state.sheetTitle},
+                                  textAlign: TextAlign.center,
                                   color: context.theme.colorScheme.onSurfaceVariant,
                                 ),
                               ],
